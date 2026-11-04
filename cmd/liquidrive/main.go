@@ -6,20 +6,39 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/collectors"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 
+	"github.com/rypleshhh/liquidrive/internal/alert"
 	"github.com/rypleshhh/liquidrive/internal/archive"
+	"github.com/rypleshhh/liquidrive/internal/crawler"
+	"github.com/rypleshhh/liquidrive/internal/ingest"
+	"github.com/rypleshhh/liquidrive/internal/source/drom"
+	"github.com/rypleshhh/liquidrive/migrations"
 )
 
 const usage = `usage: liquidrive <command> [flags]
 
 commands:
+  migrate          apply database migrations
+  worker           crawl Drom on schedule and serve /metrics
+  reprocess        rebuild observation state and events from raw snapshots
   import-archive   load the Drom archive CSV into archive.drom_listing`
+
+// ЦФО и ПФО: Центральная Россия до Уфы.
+const defaultRegions = "31,32,33,36,37,40,44,46,48,50,57,62,67,68,69,71,76,77," +
+	"02,12,13,16,18,21,43,52,56,58,59,63,64,73"
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
@@ -37,11 +56,129 @@ func run(args []string) error {
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 
 	switch args[0] {
+	case "migrate":
+		dsn, err := requireEnv("DATABASE_URL")
+		if err != nil {
+			return err
+		}
+		if err := migrations.Up(ctx, dsn); err != nil {
+			return err
+		}
+		log.Info("migrations applied")
+		return nil
+	case "worker":
+		return worker(ctx, log)
+	case "reprocess":
+		return reprocess(ctx, log)
 	case "import-archive":
 		return importArchive(ctx, log, args[1:])
 	default:
 		return fmt.Errorf("unknown command %q\n\n%s", args[0], usage)
 	}
+}
+
+func worker(ctx context.Context, log *slog.Logger) error {
+	dsn, err := requireEnv("DATABASE_URL")
+	if err != nil {
+		return err
+	}
+	regions, err := parseRegions(envOr("DROM_REGIONS", defaultRegions))
+	if err != nil {
+		return err
+	}
+	cfg := crawler.Config{Segment: envOr("DROM_SEGMENT", "lada/vesta"), Regions: regions}
+	if cfg.Interval, err = envDuration("CRAWL_INTERVAL", 6*time.Hour); err != nil {
+		return err
+	}
+	if cfg.StaleAfter, err = envDuration("CRAWL_STALE_AFTER", 12*time.Hour); err != nil {
+		return err
+	}
+	requestInterval, err := envDuration("DROM_REQUEST_INTERVAL", 3*time.Second)
+	if err != nil {
+		return err
+	}
+
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		return fmt.Errorf("connect: %w", err)
+	}
+	defer pool.Close()
+
+	reg := prometheus.NewRegistry()
+	reg.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
+	metrics := crawler.NewMetrics(reg, pool)
+
+	var notifier crawler.Notifier = alert.NewLog(log)
+	if token, chat := os.Getenv("TELEGRAM_BOT_TOKEN"), os.Getenv("TELEGRAM_CHAT_ID"); token != "" && chat != "" {
+		notifier = alert.NewTelegram(token, chat)
+	}
+
+	client, err := crawler.NewClient(pool, drom.NewClient(requestInterval, 3, metrics.Client), metrics, notifier, log, cfg)
+	if err != nil {
+		return err
+	}
+
+	mux := http.NewServeMux()
+	mux.Handle("GET /metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
+	srv := &http.Server{Addr: envOr("METRICS_ADDR", "localhost:9090"), Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	srvErr := make(chan error, 1)
+	go func() {
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			srvErr <- err
+		}
+		close(srvErr)
+	}()
+
+	if err := client.Start(ctx); err != nil {
+		return fmt.Errorf("start river: %w", err)
+	}
+	log.Info("worker started", "segment", cfg.Segment, "regions", len(cfg.Regions),
+		"crawl_interval", cfg.Interval, "request_interval", requestInterval, "metrics", srv.Addr)
+
+	var runErr error
+	select {
+	case <-ctx.Done():
+	case err, ok := <-srvErr:
+		if ok {
+			runErr = fmt.Errorf("metrics server: %w", err)
+		}
+	}
+
+	log.Info("shutting down")
+	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	// мягкая остановка ждёт задачи; проход по региону длинный, поэтому через 10 с — отмена
+	softCtx, softCancel := context.WithTimeout(shutdownCtx, 10*time.Second)
+	defer softCancel()
+	if err := client.Stop(softCtx); err != nil {
+		if err := client.StopAndCancel(shutdownCtx); err != nil {
+			log.Error("stop river", "err", err)
+		}
+	}
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		log.Error("stop metrics server", "err", err)
+	}
+	return runErr
+}
+
+func reprocess(ctx context.Context, log *slog.Logger) error {
+	dsn, err := requireEnv("DATABASE_URL")
+	if err != nil {
+		return err
+	}
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		return fmt.Errorf("connect: %w", err)
+	}
+	defer pool.Close()
+	started := time.Now()
+	stats, err := ingest.Reprocess(ctx, pool, log)
+	if err != nil {
+		return err
+	}
+	log.Info("reprocess finished", "listings", stats.Listings, "observations", stats.Observations,
+		"events", stats.Events, "elapsed", time.Since(started).Round(time.Millisecond))
+	return nil
 }
 
 func importArchive(ctx context.Context, log *slog.Logger, args []string) error {
@@ -58,9 +195,9 @@ func importArchive(ctx context.Context, log *slog.Logger, args []string) error {
 	if *rejectsPath == "" {
 		*rejectsPath = *file + ".rejects.csv"
 	}
-	dsn := os.Getenv("DATABASE_URL")
-	if dsn == "" {
-		return errors.New("DATABASE_URL is not set")
+	dsn, err := requireEnv("DATABASE_URL")
+	if err != nil {
+		return err
 	}
 
 	src, err := os.Open(*file)
@@ -95,4 +232,43 @@ func importArchive(ctx context.Context, log *slog.Logger, args []string) error {
 		"corrections_unmapped", stats.CorrectionsUnmapped,
 		"elapsed", time.Since(started).Round(time.Second), "rejects_file", *rejectsPath)
 	return rejects.Close()
+}
+
+func requireEnv(name string) (string, error) {
+	v := os.Getenv(name)
+	if v == "" {
+		return "", fmt.Errorf("%s is not set", name)
+	}
+	return v, nil
+}
+
+func envOr(name, def string) string {
+	if v := os.Getenv(name); v != "" {
+		return v
+	}
+	return def
+}
+
+func envDuration(name string, def time.Duration) (time.Duration, error) {
+	v := os.Getenv(name)
+	if v == "" {
+		return def, nil
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d <= 0 {
+		return 0, fmt.Errorf("%s: want a positive duration like 3s or 6h, got %q", name, v)
+	}
+	return d, nil
+}
+
+func parseRegions(s string) ([]int16, error) {
+	var out []int16
+	for part := range strings.SplitSeq(s, ",") {
+		n, err := strconv.ParseInt(strings.TrimSpace(part), 10, 16)
+		if err != nil || n <= 0 {
+			return nil, fmt.Errorf("DROM_REGIONS: bad region code %q", part)
+		}
+		out = append(out, int16(n))
+	}
+	return out, nil
 }

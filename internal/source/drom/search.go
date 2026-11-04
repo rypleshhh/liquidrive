@@ -8,6 +8,9 @@ import (
 	"strings"
 )
 
+// PageSize — объявлений на странице выдачи.
+const PageSize = 20
+
 // SearchPage — одна страница выдачи.
 type SearchPage struct {
 	Total int // объявлений по запросу всего
