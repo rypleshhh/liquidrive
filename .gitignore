@@ -1,0 +1,11 @@
+.env
+/bin/
+*.exe
+
+# Python
+.venv/
+__pycache__/
+.ipynb_checkpoints/
+
+# отказы импорта и локальные выгрузки
+*.rejects.csv
