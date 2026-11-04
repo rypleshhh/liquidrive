@@ -95,7 +95,7 @@ func ParseSearch(page []byte) (SearchPage, error) {
 	data := state.BullList.BullsData[0]
 	res.Total, res.Page = data.Pagination.Total, data.Pagination.Page
 	for i, raw := range data.Bulls {
-		item, err := parseBull(raw)
+		item, err := ParseSearchItem(raw)
 		if err != nil {
 			return SearchPage{}, fmt.Errorf("bull %d: %w", i, err)
 		}
@@ -104,7 +104,8 @@ func ParseSearch(page []byte) (SearchPage, error) {
 	return res, nil
 }
 
-func parseBull(raw json.RawMessage) (SearchItem, error) {
+// ParseSearchItem разбирает один объект выдачи. Нужен и reprocess: в raw_snapshot лежит именно он.
+func ParseSearchItem(raw json.RawMessage) (SearchItem, error) {
 	var b bull
 	if err := json.Unmarshal(raw, &b); err != nil {
 		return SearchItem{}, err
@@ -155,4 +156,29 @@ func parseMileage(s string) (int, bool) {
 	}, m[1])
 	km, err := strconv.Atoi(digits)
 	return km, err == nil
+}
+
+// ListingURL — части адреса объявления: https://auto.drom.ru/{город}/{марка}/{модель}/{id}.html
+type ListingURL struct {
+	City  string
+	Brand string
+	Model string
+	ID    int64
+}
+
+// ParseListingURL разбирает адрес объявления.
+func ParseListingURL(u string) (ListingURL, error) {
+	parts := strings.Split(u, "/")
+	if len(parts) != 7 || parts[0] != "https:" || !strings.HasSuffix(parts[2], "drom.ru") {
+		return ListingURL{}, fmt.Errorf("unexpected listing url %q", u)
+	}
+	idPart, ok := strings.CutSuffix(parts[6], ".html")
+	if !ok {
+		return ListingURL{}, fmt.Errorf("unexpected listing url %q", u)
+	}
+	id, err := strconv.ParseInt(idPart, 10, 64)
+	if err != nil {
+		return ListingURL{}, fmt.Errorf("listing id in %q: %w", u, err)
+	}
+	return ListingURL{City: parts[3], Brand: parts[4], Model: parts[5], ID: id}, nil
 }

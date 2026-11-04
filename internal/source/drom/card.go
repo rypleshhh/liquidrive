@@ -130,6 +130,11 @@ func ParseCard(page []byte) (Card, error) {
 		}
 		return Card{}, ErrNoData
 	}
+	return ParseCardSnapshot(body)
+}
+
+// ParseCardSnapshot разбирает JSON карточки: целиком со страницы или урезанный снимок из raw_snapshot.
+func ParseCardSnapshot(body []byte) (Card, error) {
 	var st cardState
 	if err := json.Unmarshal(body, &st); err != nil {
 		return Card{}, fmt.Errorf("card state: %w", err)
@@ -148,9 +153,11 @@ func ParseCard(page []byte) (Card, error) {
 		return Card{}, err
 	}
 	c.applyMeta(st)
-	if c.Raw, err = cardSnapshot(body); err != nil {
+	raw, err := cardSnapshot(body)
+	if err != nil {
 		return Card{}, err
 	}
+	c.Raw = raw
 	return c, nil
 }
 
