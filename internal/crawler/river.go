@@ -127,6 +127,17 @@ func (h minLevel) WithGroup(name string) slog.Handler {
 	return minLevel{Handler: h.Handler.WithGroup(name), level: h.level}
 }
 
+// FailInterruptedRuns помечает проходы, оборванные остановкой worker. Вызывается при старте:
+// worker один, поэтому в этот момент ни один проход не может идти на самом деле.
+func FailInterruptedRuns(ctx context.Context, pool *pgxpool.Pool) (int64, error) {
+	now := time.Now()
+	n, err := store.New(pool).FailInterruptedRuns(ctx, &now)
+	if err != nil {
+		return 0, fmt.Errorf("fail interrupted runs: %w", err)
+	}
+	return n, nil
+}
+
 func splitSegment(segment string) (brand, model string, err error) {
 	brand, model, ok := strings.Cut(segment, "/")
 	if !ok || brand == "" || model == "" || strings.Contains(model, "/") {

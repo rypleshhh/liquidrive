@@ -38,6 +38,23 @@ func (q *Queries) DeleteParseFailuresBefore(ctx context.Context, before time.Tim
 	return result.RowsAffected(), nil
 }
 
+const failInterruptedRuns = `-- name: FailInterruptedRuns :execrows
+UPDATE crawl_run
+SET status = 'failed', finished_at = $1,
+    error = 'interrupted: worker stopped before the run finished'
+WHERE status = 'running'
+`
+
+// Runs left 'running' by a stopped worker. Only one worker runs at a time,
+// so at startup no run can still be in progress.
+func (q *Queries) FailInterruptedRuns(ctx context.Context, finishedAt *time.Time) (int64, error) {
+	result, err := q.db.Exec(ctx, failInterruptedRuns, finishedAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const finishCrawlRun = `-- name: FinishCrawlRun :exec
 UPDATE crawl_run
 SET finished_at = $1, status = $2, pages = $3, listings = $4,

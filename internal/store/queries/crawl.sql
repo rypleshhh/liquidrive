@@ -33,3 +33,11 @@ SELECT count(*) FROM river_job WHERE state IN ('available', 'retryable', 'schedu
 
 -- name: LastSuccessfulCrawl :one
 SELECT coalesce(max(finished_at), 'epoch')::timestamptz AS finished_at FROM crawl_run WHERE status = 'done';
+
+-- Runs left 'running' by a stopped worker. Only one worker runs at a time,
+-- so at startup no run can still be in progress.
+-- name: FailInterruptedRuns :execrows
+UPDATE crawl_run
+SET status = 'failed', finished_at = @finished_at,
+    error = 'interrupted: worker stopped before the run finished'
+WHERE status = 'running';

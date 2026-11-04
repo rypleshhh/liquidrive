@@ -129,6 +129,13 @@ func worker(ctx context.Context, log *slog.Logger) error {
 		close(srvErr)
 	}()
 
+	interrupted, err := crawler.FailInterruptedRuns(ctx, pool)
+	if err != nil {
+		return err
+	}
+	if interrupted > 0 {
+		log.Warn("crawl runs interrupted by previous stop marked as failed", "count", interrupted)
+	}
 	if err := client.Start(ctx); err != nil {
 		return fmt.Errorf("start river: %w", err)
 	}

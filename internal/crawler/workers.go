@@ -59,8 +59,12 @@ type crawlRegionWorker struct {
 	deps
 }
 
-// Регион в 2000 объявлений — 100 страниц по 3 с плюс карточки в соседней очереди.
-func (w *crawlRegionWorker) Timeout(*river.Job[CrawlRegionArgs]) time.Duration { return 3 * time.Hour }
+// Регион в 2000 объявлений — 100 страниц по 3 с, вдвое дольше при параллельных карточках:
+// около 10 минут. Таймаут должен быть меньше RescueStuckJobsAfter River (1 ч), иначе
+// River посчитает идущий проход зависшим и запустит его второй раз.
+func (w *crawlRegionWorker) Timeout(*river.Job[CrawlRegionArgs]) time.Duration {
+	return 45 * time.Minute
+}
 
 func (w *crawlRegionWorker) Work(ctx context.Context, job *river.Job[CrawlRegionArgs]) error {
 	a := job.Args
