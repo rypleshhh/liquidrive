@@ -182,7 +182,12 @@ templ tableBlock(rows []explorer.Row, limit int, dateLabel string) {
 								<td>{ label(bodyLabels, r.Body) }</td>
 								<td>{ label(sellerLabels, r.Seller) }</td>
 								<td>{ r.Date.Format("02.01.2006") }</td>
-								<td><a href={ dromURL(r.URL) } target="_blank" rel="noreferrer">Drom</a></td>
+								<td>
+									if r.ExternalID != nil {
+										<a href={ listingURL(*r.ExternalID) }>история</a> ·
+									}
+									<a href={ dromURL(r.URL) } target="_blank" rel="noreferrer">Drom</a>
+								</td>
 							</tr>
 						}
 					</tbody>

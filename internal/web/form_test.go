@@ -80,3 +80,11 @@ func TestCount(t *testing.T) {
 		}
 	}
 }
+
+func TestDescriptionText(t *testing.T) {
+	in := "Автодом Внуково <br /> Vesta SW<br>&amp;#x2705; Один владелец<script>alert(1)</script><br/><br/><br/><br/>Конец"
+	want := "Автодом Внуково \n Vesta SW\n✅ Один владелецalert(1)\n\nКонец"
+	if got := descriptionText(in); got != want {
+		t.Errorf("descriptionText:\n got %q\nwant %q", got, want)
+	}
+}

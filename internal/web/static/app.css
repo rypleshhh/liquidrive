@@ -14,3 +14,5 @@ td.num { text-align: right; white-space: nowrap; }
 .htmx-request [aria-busy], [aria-busy].htmx-request { opacity: 1; }
 .chart { height: 340px; width: 100%; }
 figure figcaption { font-weight: 600; margin-bottom: 0.25rem; }
+.description { white-space: pre-line; }
+dl dt { font-weight: 600; } dl dd { margin-bottom: 0.4rem; }

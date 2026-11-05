@@ -1,0 +1,105 @@
+package web
+
+import (
+	"strconv"
+
+	"github.com/rypleshhh/liquidrive/internal/store"
+)
+
+templ listingPage(d listingData) {
+	@layout(listingTitle(d.l), d.assets) {
+		<hgroup>
+			<h2>{ listingTitle(d.l) }</h2>
+			<p>
+				{ statusLabel(d.l.Status) }
+				if d.l.IsNew {
+					· новая машина у дилера
+				}
+				· <a href={ dromURL(d.l.Url) } target="_blank" rel="noreferrer">объявление на Drom</a>
+			</p>
+		</hgroup>
+		<div class="grid">
+			<article>
+				<header>Машина</header>
+				<dl>
+					<dt>Цена</dt><dd>{ ptrRub(d.l.PriceRub) }</dd>
+					<dt>Пробег</dt><dd>{ km(d.l.MileageKm) }</dd>
+					<dt>Двигатель</dt><dd>{ engine(d.l.EngineVolumeL, ptrFloat(d.l.PowerHp)) }, { label(fuelLabels, d.l.Fuel) }</dd>
+					<dt>Коробка, привод, кузов</dt>
+					<dd>{ label(transmissionLabels, d.l.Transmission) }, { label(driveLabels, d.l.Drive) }, { label(bodyLabels, d.l.Body) }</dd>
+					if d.l.Generation != nil || d.l.Complectation != nil {
+						<dt>Поколение, комплектация</dt><dd>{ deref(d.l.Generation) } { deref(d.l.Complectation) }</dd>
+					}
+					<dt>Где</dt><dd>{ deref(d.l.City) }, { regionName(&d.l.RegionCode) }</dd>
+					<dt>Продавец</dt><dd>{ label(sellerLabels, d.l.Seller) }</dd>
+				</dl>
+			</article>
+			<article>
+				<header>Наблюдение</header>
+				<dl>
+					<dt>Впервые увидели</dt><dd>{ d.l.FirstSeenAt.Format("02.01.2006 15:04") }</dd>
+					<dt>Последний раз в выдаче</dt><dd>{ d.l.LastSeenAt.Format("02.01.2006 15:04") }</dd>
+					<dt>Проверок</dt><dd>{ count(d.observations) }</dd>
+					if d.l.PublishedOn != nil {
+						<dt>Дата на Drom</dt><dd>{ d.l.PublishedOn.Format("02.01.2006") } <small>(сдвигается при продлении)</small></dd>
+					}
+					if d.l.RepostOf != nil {
+						<dt>Возможно, перепубликация</dt>
+						<dd><a href={ listingURL(*d.l.RepostOf) }>{ strconv.FormatInt(*d.l.RepostOf, 10) }</a></dd>
+					}
+					for _, id := range d.reposts {
+						<dt>Возможно, перевыставлено как</dt>
+						<dd><a href={ listingURL(id) }>{ strconv.FormatInt(id, 10) }</a></dd>
+					}
+				</dl>
+			</article>
+			if d.card != nil {
+				<article>
+					<header>Карточка</header>
+					<dl>
+						if d.card.MarketPriceRub != nil {
+							<dt>Рыночная оценка Drom</dt>
+							<dd>{ ptrRub(d.card.MarketPriceRub) } <small>(цена — { marketRatio(d.l.PriceRub, d.card.MarketPriceRub) } оценки)</small></dd>
+						}
+						if d.card.PreviousListings != nil {
+							<dt>Прошлых объявлений по VIN</dt><dd>{ strconv.Itoa(*d.card.PreviousListings) }</dd>
+						}
+						if d.card.Registrations != nil {
+							<dt>Записей о регистрации</dt><dd>{ strconv.Itoa(*d.card.Registrations) }</dd>
+						}
+						if d.card.SellerTenure != "" {
+							<dt>Продавец на Drom</dt><dd>{ d.card.SellerTenure }</dd>
+						}
+					</dl>
+					if d.card.Description != "" {
+						<details><summary>Описание</summary><p class="description">{ descriptionText(d.card.Description) }</p></details>
+					}
+				</article>
+			}
+		</div>
+		<figure>
+			<figcaption>Цена</figcaption>
+			<div class="chart" data-option={ d.priceChart }></div>
+		</figure>
+		<article>
+			<header>События</header>
+			<table class="striped">
+				<thead><tr><th>Когда</th><th>Что</th><th>Было</th><th>Стало</th></tr></thead>
+				<tbody>
+					for _, e := range d.events {
+						@eventRow(e)
+					}
+				</tbody>
+			</table>
+		</article>
+	}
+}
+
+templ eventRow(e store.ListingEventsRow) {
+	<tr>
+		<td>{ e.ObservedAt.Format("02.01.2006 15:04") }</td>
+		<td>{ eventLabel(e.Kind) }</td>
+		<td>{ eventValue(e.Kind, e.OldValue) }</td>
+		<td>{ eventValue(e.Kind, e.NewValue) }</td>
+	</tr>
+}

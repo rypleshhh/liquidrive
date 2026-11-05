@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/a-h/templ"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/rypleshhh/liquidrive/internal/explorer"
@@ -30,7 +31,7 @@ const (
 const queryTimeout = 10 * time.Second
 
 type server struct {
-	db     explorer.DB
+	db     *pgxpool.Pool
 	build  BuildFunc
 	assets assets
 	models []string
@@ -39,7 +40,7 @@ type server struct {
 
 // New собирает обработчик HTTP. models загружаются один раз: архив неизменен, а новые модели
 // живого сбора появляются редко.
-func New(ctx context.Context, db explorer.DB, build BuildFunc, log *slog.Logger) (http.Handler, error) {
+func New(ctx context.Context, db *pgxpool.Pool, build BuildFunc, log *slog.Logger) (http.Handler, error) {
 	a, err := loadAssets()
 	if err != nil {
 		return nil, err
@@ -63,6 +64,7 @@ func New(ctx context.Context, db explorer.DB, build BuildFunc, log *slog.Logger)
 	mux.HandleFunc("GET /explorer/summary", s.summary)
 	mux.HandleFunc("GET /explorer/table", s.table)
 	mux.HandleFunc("GET /explorer/charts", s.charts)
+	mux.HandleFunc("GET /listing/{id}", s.listing)
 
 	// POST-запросы появятся с расчётами; защита от CSRF по Sec-Fetch-Site/Origin, без токенов.
 	return securityHeaders(http.NewCrossOriginProtection().Handler(mux)), nil

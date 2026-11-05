@@ -95,6 +95,17 @@ func TestExplorerHTTP(t *testing.T) {
 		t.Errorf("charts: want 3 charts with a boxplot: %.500s", body)
 	}
 
+	code, _, body = get("/listing/2")
+	if code != 200 || !strings.Contains(body, "Lada Vesta, 2020") || !strings.Contains(body, "продано") {
+		t.Errorf("listing page: %d: %.500s", code, body)
+	}
+	if _, _, body = get("/listing/1"); strings.Contains(body, "javascript:") {
+		t.Errorf("listing page must not link to javascript: URL")
+	}
+	if code, _, _ := get("/listing/999"); code != 404 {
+		t.Errorf("unknown listing: %d, want 404", code)
+	}
+
 	if code, _, _ := get("/static/vendor/nope.js"); code != 404 {
 		t.Errorf("unknown static: %d, want 404", code)
 	}

@@ -20,6 +20,7 @@ type Source struct {
 	From    string // таблица с псевдонимом, которого ждут Columns
 	Base    string // условие, которое действует всегда; пусто — нет
 	URL     string // адрес объявления
+	Key     string // id объявления Drom для страницы истории; NULL — страницы нет (архив)
 	Date    string // дата для таблицы: публикация в архиве, первое появление у живых
 	Age     string // возраст машины в годах: на момент публикации в архиве, на сегодня у живых
 	Columns Columns
@@ -27,13 +28,13 @@ type Source struct {
 
 // Archive — архив Drom 2007–2025.
 var Archive = Source{
-	From: "archive.drom_listing a", URL: "a.url", Date: "a.published_on::timestamptz",
+	From: "archive.drom_listing a", URL: "a.url", Key: "NULL::bigint", Date: "a.published_on::timestamptz",
 	Age: "(extract(year FROM a.published_on)::int - a.year)", Columns: ArchiveColumns,
 }
 
 // Live — живые объявления, активные сейчас.
 var Live = Source{
-	From: "listing l", Base: "l.status = 'active'", URL: "l.url", Date: "l.first_seen_at",
+	From: "listing l", Base: "l.status = 'active'", URL: "l.url", Key: "l.external_id", Date: "l.first_seen_at",
 	Age: "(extract(year FROM now())::int - l.year)", Columns: LiveColumns,
 }
 
@@ -77,6 +78,7 @@ func Summarize(ctx context.Context, db DB, src Source, q Query) (Summary, error)
 // Row — объявление в таблице выборки.
 type Row struct {
 	URL          string
+	ExternalID   *int64 // есть только у живых объявлений
 	Year         *int16
 	PriceRub     int64
 	MileageKm    *int32
@@ -94,9 +96,9 @@ type Row struct {
 // Listings возвращает первые limit объявлений выборки в порядке q.OrderBy.
 func Listings(ctx context.Context, db DB, src Source, q Query, limit int) ([]Row, error) {
 	c := src.Columns
-	sql := fmt.Sprintf(`SELECT %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::float8, %s::float8, %s, %s
+	sql := fmt.Sprintf(`SELECT %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::float8, %s::float8, %s, %s
 		FROM %s WHERE %s ORDER BY %s LIMIT %s`,
-		src.URL, c.Year, c.Price, c.Mileage, c.Region, c.Transmission, c.Fuel, c.Drive, c.Body,
+		src.URL, src.Key, c.Year, c.Price, c.Mileage, c.Region, c.Transmission, c.Fuel, c.Drive, c.Body,
 		c.Engine, c.Power, c.Seller, src.Date, src.From, src.where(q), q.OrderBy, strconv.Itoa(limit))
 	rows, err := db.Query(ctx, sql, pgx.NamedArgs(q.Args))
 	if err != nil {
@@ -104,7 +106,7 @@ func Listings(ctx context.Context, db DB, src Source, q Query, limit int) ([]Row
 	}
 	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Row, error) {
 		var x Row
-		err := r.Scan(&x.URL, &x.Year, &x.PriceRub, &x.MileageKm, &x.RegionCode, &x.Transmission, &x.Fuel,
+		err := r.Scan(&x.URL, &x.ExternalID, &x.Year, &x.PriceRub, &x.MileageKm, &x.RegionCode, &x.Transmission, &x.Fuel,
 			&x.Drive, &x.Body, &x.EngineVolume, &x.PowerHP, &x.Seller, &x.Date)
 		return x, err
 	})

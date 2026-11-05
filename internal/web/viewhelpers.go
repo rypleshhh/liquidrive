@@ -1,8 +1,10 @@
 package web
 
 import (
+	"html"
 	"math"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -10,6 +12,7 @@ import (
 	"github.com/a-h/templ"
 
 	"github.com/rypleshhh/liquidrive/internal/explorer"
+	"github.com/rypleshhh/liquidrive/internal/store"
 	"github.com/rypleshhh/liquidrive/internal/vehicle"
 )
 
@@ -166,4 +169,113 @@ func dromURL(s string) templ.SafeURL {
 		return "#"
 	}
 	return templ.SafeURL(u.String())
+}
+
+func listingTitle(l store.ListingPageRow) string {
+	title := titleCase(l.BrandSlug) + " " + titleCase(l.ModelSlug)
+	if l.Year != nil {
+		title += ", " + strconv.Itoa(int(*l.Year))
+	}
+	return title
+}
+
+func titleCase(slug string) string {
+	parts := strings.Split(slug, "_")
+	for i, p := range parts {
+		if p != "" {
+			parts[i] = strings.ToUpper(p[:1]) + p[1:]
+		}
+	}
+	return strings.Join(parts, " ")
+}
+
+var statusLabels = map[string]string{"active": "в продаже", "sold": "продано", "removed": "снято", "archived": "в архиве Drom"}
+
+func statusLabel(s string) string {
+	if l, ok := statusLabels[s]; ok {
+		return l
+	}
+	return s
+}
+
+var eventLabels = map[string]string{
+	"appeared": "появилось", "price": "цена", "mileage": "пробег", "status": "статус", "description": "описание",
+}
+
+func eventLabel(kind string) string {
+	if l, ok := eventLabels[kind]; ok {
+		return l
+	}
+	return kind
+}
+
+func eventValue(kind string, v *string) string {
+	if v == nil {
+		return ""
+	}
+	switch kind {
+	case "price", "appeared":
+		if n, err := strconv.ParseInt(*v, 10, 64); err == nil {
+			return rub(float64(n))
+		}
+	case "mileage":
+		if n, err := strconv.ParseInt(*v, 10, 32); err == nil {
+			m := int32(n)
+			return km(&m)
+		}
+	case "status":
+		return statusLabel(*v)
+	case "description":
+		return "изменено"
+	}
+	return *v
+}
+
+func listingURL(id int64) templ.SafeURL {
+	return templ.SafeURL("/listing/" + strconv.FormatInt(id, 10))
+}
+
+func ptrRub(v *int64) string {
+	if v == nil {
+		return "—"
+	}
+	return rub(float64(*v))
+}
+
+func ptrFloat(v *int16) *float64 {
+	if v == nil {
+		return nil
+	}
+	f := float64(*v)
+	return &f
+}
+
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
+}
+
+func marketRatio(price, market *int64) string {
+	if price == nil || market == nil || *market == 0 {
+		return "—"
+	}
+	return strconv.FormatFloat(float64(*price)/float64(*market), 'f', 2, 64)
+}
+
+var (
+	brTag   = regexp.MustCompile(`(?i)<br\s*/?>`)
+	anyTag  = regexp.MustCompile(`<[^>]*>`)
+	blankLn = regexp.MustCompile(`\n{3,}`)
+)
+
+// descriptionText — описание Drom приходит HTML-разметкой (<br />, &#x2705;). Показываем его
+// текстом: переносы строк сохраняются, остальные теги отбрасываются, сущности раскрываются.
+// Результат всё равно экранируется шаблоном, поэтому разметка из описания не исполняется.
+func descriptionText(s string) string {
+	s = brTag.ReplaceAllString(s, "\n")
+	s = anyTag.ReplaceAllString(s, "")
+	s = html.UnescapeString(html.UnescapeString(s)) // встречается двойное экранирование: &amp;#x2705;
+	return strings.TrimSpace(blankLn.ReplaceAllString(s, "\n\n"))
 }
