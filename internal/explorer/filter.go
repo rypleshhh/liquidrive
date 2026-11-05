@@ -45,7 +45,8 @@ type Columns struct {
 	Brand, Model, Year, Mileage, Price, Engine, Power, Region string
 	Transmission, Fuel, Drive, Body, Seller, Published        string
 
-	// Логические выражения, истинные для строк, которые по умолчанию исключаются.
+	// Логические выражения, истинные для строк, которые по умолчанию исключаются. Никогда
+	// не NULL (проверяет TestExclusionFlagsAreNeverNull): NOT (...) можно писать без оглядки.
 	New, Abroad, Imputed string
 }
 
@@ -57,7 +58,9 @@ var ArchiveColumns = Columns{
 	Transmission: "a.transmission", Fuel: "a.fuel", Drive: "a.drive", Body: "a.body", Seller: "a.seller",
 	Published: "a.published_on",
 	Abroad:    "a.region_code IS NULL",
-	Imputed:   "a.imputed && ARRAY['transmission', 'fuel', 'drive', 'engine_volume_l', 'power_hp']",
+	// imputed у 27 % строк NULL, а не пустой массив: без coalesce выражение было бы NULL,
+	// и NOT (...) выбросил бы эти строки вместе с достроенными
+	Imputed: "coalesce(a.imputed && ARRAY['transmission', 'fuel', 'drive', 'engine_volume_l', 'power_hp'], false)",
 }
 
 // LiveColumns — текущее состояние живых объявлений: listing под псевдонимом l.

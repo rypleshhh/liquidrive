@@ -158,10 +158,12 @@ FROM listing_observation
 WHERE listing_id = @listing_id
 ORDER BY observed_at, kind;
 
--- name: LatestObservationAt :one
-SELECT max(observed_at)::timestamptz AS observed_at
-FROM listing_observation
-WHERE listing_id = @listing_id;
+-- Is there an observation later than this one? The bound on observed_at lets the executor
+-- skip earlier monthly partitions; max() would probe every one of them.
+-- name: ObservedAfter :one
+SELECT EXISTS (
+    SELECT 1 FROM listing_observation WHERE listing_id = @listing_id AND observed_at > @observed_at
+) AS later;
 
 -- name: DeleteListingStates :exec
 DELETE FROM listing_state WHERE listing_id = @listing_id;

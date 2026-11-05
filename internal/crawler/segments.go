@@ -2,6 +2,7 @@ package crawler
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -38,6 +39,10 @@ func ParseSegments(s string) ([]Segment, error) {
 			n, err := strconv.ParseInt(strings.TrimSpace(r), 10, 16)
 			if err != nil || n <= 0 {
 				return nil, fmt.Errorf("segment %q: bad region code %q", path, r)
+			}
+			// повтор удвоил бы задачи прохода и запросы к Drom
+			if slices.Contains(seg.Regions, int16(n)) {
+				return nil, fmt.Errorf("segment %q: region %d is listed twice", path, n)
 			}
 			seg.Regions = append(seg.Regions, int16(n))
 		}

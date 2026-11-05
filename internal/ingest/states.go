@@ -90,11 +90,11 @@ func rebuildStates(ctx context.Context, q *store.Queries, listingID pgtype.UUID)
 // состояние изменилось или наблюдение пришло не по порядку: обычная проверка без изменений
 // ничего не пишет, текущий интервал и так открыт.
 func updateStates(ctx context.Context, q *store.Queries, listingID pgtype.UUID, at time.Time, cur state) error {
-	latest, err := q.LatestObservationAt(ctx, listingID)
+	later, err := q.ObservedAfter(ctx, store.ObservedAfterParams{ListingID: listingID, ObservedAt: at})
 	if err != nil {
-		return fmt.Errorf("latest observation: %w", err)
+		return fmt.Errorf("later observation: %w", err)
 	}
-	if !latest.After(at) {
+	if !later {
 		open, err := q.OpenListingState(ctx, listingID)
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):

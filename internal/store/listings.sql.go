@@ -161,19 +161,6 @@ func (q *Queries) InsertObservation(ctx context.Context, arg InsertObservationPa
 	return result.RowsAffected(), nil
 }
 
-const latestObservationAt = `-- name: LatestObservationAt :one
-SELECT max(observed_at)::timestamptz AS observed_at
-FROM listing_observation
-WHERE listing_id = $1
-`
-
-func (q *Queries) LatestObservationAt(ctx context.Context, listingID pgtype.UUID) (time.Time, error) {
-	row := q.db.QueryRow(ctx, latestObservationAt, listingID)
-	var observed_at time.Time
-	err := row.Scan(&observed_at)
-	return observed_at, err
-}
-
 const listingByExternalID = `-- name: ListingByExternalID :one
 SELECT id, brand_slug, model_slug, year, city, mileage_km, card_fetched_at
 FROM listing
@@ -309,6 +296,26 @@ func (q *Queries) ObservationsWithPayload(ctx context.Context, listingID pgtype.
 		return nil, err
 	}
 	return items, nil
+}
+
+const observedAfter = `-- name: ObservedAfter :one
+SELECT EXISTS (
+    SELECT 1 FROM listing_observation WHERE listing_id = $1 AND observed_at > $2
+) AS later
+`
+
+type ObservedAfterParams struct {
+	ListingID  pgtype.UUID
+	ObservedAt time.Time
+}
+
+// Is there an observation later than this one? The bound on observed_at lets the executor
+// skip earlier monthly partitions; max() would probe every one of them.
+func (q *Queries) ObservedAfter(ctx context.Context, arg ObservedAfterParams) (bool, error) {
+	row := q.db.QueryRow(ctx, observedAfter, arg.ListingID, arg.ObservedAt)
+	var later bool
+	err := row.Scan(&later)
+	return later, err
 }
 
 const openListingState = `-- name: OpenListingState :one

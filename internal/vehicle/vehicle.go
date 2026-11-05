@@ -122,15 +122,19 @@ func ParseSeller(s string) (Seller, bool) { return lookup(sellers, s) }
 // кузов неизвестен (""), но ok = true: это не ошибка разбора.
 func ParseBodies(names []string) (Body, bool) {
 	var out Body
+	mixed := false
 	for i, n := range names {
 		b, ok := lookup(bodies, n)
 		if !ok {
-			return "", false
+			return "", false // незнакомая подпись важнее разнобоя: её покажет счётчик несопоставленных
 		}
 		if i > 0 && b != out {
-			return "", true
+			mixed = true
 		}
 		out = b
+	}
+	if mixed {
+		return "", true
 	}
 	return out, true
 }
