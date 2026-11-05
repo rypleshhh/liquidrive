@@ -9,8 +9,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"strconv"
-	"strings"
 	"syscall"
 	"time"
 
@@ -36,9 +34,10 @@ commands:
   reprocess        rebuild observation state and events from raw snapshots
   import-archive   load the Drom archive CSV into archive.drom_listing`
 
-// ЦФО и ПФО: Центральная Россия до Уфы.
-const defaultRegions = "31,32,33,36,37,40,44,46,48,50,57,62,67,68,69,71,76,77," +
-	"02,12,13,16,18,21,43,52,56,58,59,63,64,73"
+// Веста — ЦФО и ПФО, Центральная Россия до Уфы; Camry — Москва и область.
+const defaultSegments = "lada/vesta@31,32,33,36,37,40,44,46,48,50,57,62,67,68,69,71,76,77," +
+	"02,12,13,16,18,21,43,52,56,58,59,63,64,73;" +
+	"toyota/camry@77,50"
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
@@ -82,11 +81,11 @@ func worker(ctx context.Context, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	regions, err := parseRegions(envOr("DROM_REGIONS", defaultRegions))
+	segments, err := crawler.ParseSegments(envOr("DROM_SEGMENTS", defaultSegments))
 	if err != nil {
-		return err
+		return fmt.Errorf("DROM_SEGMENTS: %w", err)
 	}
-	cfg := crawler.Config{Segment: envOr("DROM_SEGMENT", "lada/vesta"), Regions: regions}
+	cfg := crawler.Config{Segments: segments}
 	if cfg.Interval, err = envDuration("CRAWL_INTERVAL", 6*time.Hour); err != nil {
 		return err
 	}
@@ -139,8 +138,10 @@ func worker(ctx context.Context, log *slog.Logger) error {
 	if err := client.Start(ctx); err != nil {
 		return fmt.Errorf("start river: %w", err)
 	}
-	log.Info("worker started", "segment", cfg.Segment, "regions", len(cfg.Regions),
-		"crawl_interval", cfg.Interval, "request_interval", requestInterval, "metrics", srv.Addr)
+	for _, s := range cfg.Segments {
+		log.Info("segment", "path", s.Path, "regions", len(s.Regions))
+	}
+	log.Info("worker started", "crawl_interval", cfg.Interval, "request_interval", requestInterval, "metrics", srv.Addr)
 
 	var runErr error
 	select {
@@ -266,16 +267,4 @@ func envDuration(name string, def time.Duration) (time.Duration, error) {
 		return 0, fmt.Errorf("%s: want a positive duration like 3s or 6h, got %q", name, v)
 	}
 	return d, nil
-}
-
-func parseRegions(s string) ([]int16, error) {
-	var out []int16
-	for part := range strings.SplitSeq(s, ",") {
-		n, err := strconv.ParseInt(strings.TrimSpace(part), 10, 16)
-		if err != nil || n <= 0 {
-			return nil, fmt.Errorf("DROM_REGIONS: bad region code %q", part)
-		}
-		out = append(out, int16(n))
-	}
-	return out, nil
 }

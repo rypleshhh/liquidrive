@@ -19,10 +19,9 @@ import (
 
 // Config — что и как часто собирать.
 type Config struct {
-	Segment    string        // марка/модель в адресе Drom: lada/vesta
-	Regions    []int16       // коды регионов Drom
+	Segments   []Segment
 	Interval   time.Duration // период прохода по выдаче
-	StaleAfter time.Duration // без успешного прохода дольше — предупреждение
+	StaleAfter time.Duration // без успешного прохода сегмента дольше — предупреждение
 }
 
 // HealthCheckArgs — проверка, что проходы по выдаче идут.
@@ -33,8 +32,13 @@ func (HealthCheckArgs) Kind() string { return "health_check" }
 // NewClient собирает клиента River со всеми задачами сборщика.
 // В очередях по одному обработчику: запросы к Drom всё равно идут через общий лимит.
 func NewClient(pool *pgxpool.Pool, dromClient *drom.Client, metrics *Metrics, notify Notifier, log *slog.Logger, cfg Config) (*river.Client[pgx.Tx], error) {
-	if _, _, err := splitSegment(cfg.Segment); err != nil {
-		return nil, err
+	if len(cfg.Segments) == 0 {
+		return nil, fmt.Errorf("no segments configured")
+	}
+	for _, s := range cfg.Segments {
+		if _, _, err := splitSegment(s.Path); err != nil {
+			return nil, err
+		}
 	}
 	d := deps{pool: pool, drom: dromClient, metrics: metrics, notify: notify, log: log, cfg: cfg}
 	workers := river.NewWorkers()
@@ -83,30 +87,56 @@ type healthCheckWorker struct {
 const alertRepeat = 6 * time.Hour
 
 func (w *healthCheckWorker) Work(ctx context.Context, _ *river.Job[HealthCheckArgs]) error {
-	last, err := store.New(w.pool).LastSuccessfulCrawl(ctx)
+	rows, err := store.New(w.pool).LastSuccessfulCrawls(ctx)
 	if err != nil {
-		return fmt.Errorf("last successful crawl: %w", err)
+		return fmt.Errorf("last successful crawls: %w", err)
 	}
-	// после запуска даём время на первый проход
-	since := last
-	if w.startedAt.After(since) {
-		since = w.startedAt
+	last := make(map[string]time.Time, len(rows))
+	for _, r := range rows {
+		last[r.Segment] = r.FinishedAt
 	}
-	if time.Since(since) < w.cfg.StaleAfter {
+	now := time.Now()
+	stale := staleSegments(w.cfg.Segments, last, w.startedAt, now, w.cfg.StaleAfter)
+	if len(stale) == 0 {
 		return nil
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if time.Since(w.lastAlertAt) < alertRepeat {
+	if now.Sub(w.lastAlertAt) < alertRepeat {
 		return nil
 	}
-	w.lastAlertAt = time.Now()
-	text := fmt.Sprintf("Нет успешного прохода по выдаче %s: последний завершился %s",
-		w.cfg.Segment, last.Local().Format("02.01 15:04"))
-	if last.Year() < 2000 {
-		text = "С момента запуска ни один проход по выдаче " + w.cfg.Segment + " не завершился"
+	w.lastAlertAt = now
+	lines := []string{"Нет успешного прохода по выдаче:"}
+	for _, s := range stale {
+		when := "ни одного с момента запуска"
+		if !s.last.IsZero() {
+			when = "последний завершился " + s.last.Local().Format("02.01 15:04")
+		}
+		lines = append(lines, s.path+" — "+when)
 	}
-	return w.notify.Notify(ctx, text)
+	return w.notify.Notify(ctx, strings.Join(lines, "\n"))
+}
+
+type staleSegment struct {
+	path string
+	last time.Time // нулевое — успешных проходов не было
+}
+
+// staleSegments — сегменты без успешного прохода дольше staleAfter. После запуска worker
+// отсчёт идёт от момента запуска: первому проходу нужно время.
+func staleSegments(segments []Segment, last map[string]time.Time, startedAt, now time.Time, staleAfter time.Duration) []staleSegment {
+	var out []staleSegment
+	for _, s := range segments {
+		l := last[s.Path]
+		since := l
+		if startedAt.After(since) {
+			since = startedAt
+		}
+		if now.Sub(since) >= staleAfter {
+			out = append(out, staleSegment{path: s.Path, last: l})
+		}
+	}
+	return out
 }
 
 // minLevel отсекает записи ниже level поверх любого обработчика slog.
@@ -136,12 +166,4 @@ func FailInterruptedRuns(ctx context.Context, pool *pgxpool.Pool) (int64, error)
 		return 0, fmt.Errorf("fail interrupted runs: %w", err)
 	}
 	return n, nil
-}
-
-func splitSegment(segment string) (brand, model string, err error) {
-	brand, model, ok := strings.Cut(segment, "/")
-	if !ok || brand == "" || model == "" || strings.Contains(model, "/") {
-		return "", "", fmt.Errorf("segment %q: want brand/model", segment)
-	}
-	return brand, model, nil
 }

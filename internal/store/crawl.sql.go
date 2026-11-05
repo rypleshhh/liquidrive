@@ -107,15 +107,36 @@ func (q *Queries) InsertParseFailure(ctx context.Context, arg InsertParseFailure
 	return err
 }
 
-const lastSuccessfulCrawl = `-- name: LastSuccessfulCrawl :one
-SELECT coalesce(max(finished_at), 'epoch')::timestamptz AS finished_at FROM crawl_run WHERE status = 'done'
+const lastSuccessfulCrawls = `-- name: LastSuccessfulCrawls :many
+SELECT segment, max(finished_at)::timestamptz AS finished_at
+FROM crawl_run
+WHERE status = 'done'
+GROUP BY segment
 `
 
-func (q *Queries) LastSuccessfulCrawl(ctx context.Context) (time.Time, error) {
-	row := q.db.QueryRow(ctx, lastSuccessfulCrawl)
-	var finished_at time.Time
-	err := row.Scan(&finished_at)
-	return finished_at, err
+type LastSuccessfulCrawlsRow struct {
+	Segment    string
+	FinishedAt time.Time
+}
+
+func (q *Queries) LastSuccessfulCrawls(ctx context.Context) ([]LastSuccessfulCrawlsRow, error) {
+	rows, err := q.db.Query(ctx, lastSuccessfulCrawls)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LastSuccessfulCrawlsRow
+	for rows.Next() {
+		var i LastSuccessfulCrawlsRow
+		if err := rows.Scan(&i.Segment, &i.FinishedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const queueDepth = `-- name: QueueDepth :one

@@ -15,11 +15,11 @@ import (
 // Metrics — метрики сборщика. Регистрируются в переданном реестре, глобальный не используется.
 type Metrics struct {
 	Client          drom.ClientMetrics
-	ListingsNew     prometheus.Counter
-	ListingsChanged prometheus.Counter
+	ListingsNew     *prometheus.CounterVec // по сегменту
+	ListingsChanged *prometheus.CounterVec // по сегменту
 	ParseErrors     prometheus.Counter
 	Blocked         prometheus.Counter
-	CrawlRuns       *prometheus.CounterVec
+	CrawlRuns       *prometheus.CounterVec // по сегменту и итогу
 }
 
 // NewMetrics создаёт метрики и регистрирует их, включая длину очереди River.
@@ -34,12 +34,12 @@ func NewMetrics(reg prometheus.Registerer, pool *pgxpool.Pool) *Metrics {
 				Buckets: []float64{0.1, 0.25, 0.5, 1, 2, 5, 10, 30},
 			}),
 		},
-		ListingsNew: prometheus.NewCounter(prometheus.CounterOpts{
+		ListingsNew: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "listings_new_total", Help: "Listings seen for the first time.",
-		}),
-		ListingsChanged: prometheus.NewCounter(prometheus.CounterOpts{
+		}, []string{"segment"}),
+		ListingsChanged: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "listings_changed_total", Help: "Listings with changed price, mileage or status.",
-		}),
+		}, []string{"segment"}),
 		ParseErrors: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "drom_parse_errors_total", Help: "Pages that could not be parsed.",
 		}),
@@ -47,8 +47,8 @@ func NewMetrics(reg prometheus.Registerer, pool *pgxpool.Pool) *Metrics {
 			Name: "drom_blocked_total", Help: "Jobs cancelled because Drom denied access.",
 		}),
 		CrawlRuns: prometheus.NewCounterVec(prometheus.CounterOpts{
-			Name: "crawl_runs_total", Help: "Region crawl runs by final status.",
-		}, []string{"status"}),
+			Name: "crawl_runs_total", Help: "Region crawl runs by segment and final status.",
+		}, []string{"segment", "status"}),
 	}
 	queueDepth := prometheus.NewGaugeFunc(prometheus.GaugeOpts{
 		Name: "river_queue_depth", Help: "River jobs waiting to run.",

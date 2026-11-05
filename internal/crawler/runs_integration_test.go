@@ -46,3 +46,33 @@ func TestFailInterruptedRuns(t *testing.T) {
 		t.Errorf("second call marked %d runs, want 0", again)
 	}
 }
+
+func TestLastSuccessfulCrawls(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := context.Background()
+	t0 := time.Date(2026, 11, 5, 9, 0, 0, 0, time.UTC)
+	for _, r := range []struct {
+		segment string
+		status  string
+		at      time.Time
+	}{
+		{"lada/vesta", "done", t0},
+		{"lada/vesta", "done", t0.Add(time.Hour)},
+		{"lada/vesta", "failed", t0.Add(2 * time.Hour)},
+		{"toyota/camry", "failed", t0.Add(time.Hour)},
+	} {
+		_, err := pool.Exec(ctx, `INSERT INTO crawl_run (source_id, segment, region_code, status, started_at, finished_at)
+			VALUES (1, $1, 77, $2, $3, $3)`, r.segment, r.status, r.at)
+		if err != nil {
+			t.Fatalf("insert run: %v", err)
+		}
+	}
+
+	rows, err := store.New(pool).LastSuccessfulCrawls(ctx)
+	if err != nil {
+		t.Fatalf("LastSuccessfulCrawls: %v", err)
+	}
+	if len(rows) != 1 || rows[0].Segment != "lada/vesta" || !rows[0].FinishedAt.Equal(t0.Add(time.Hour)) {
+		t.Errorf("rows = %+v, want only lada/vesta at %s", rows, t0.Add(time.Hour))
+	}
+}

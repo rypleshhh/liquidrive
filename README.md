@@ -54,11 +54,10 @@ cp .env.example .env
 | Переменная | Назначение |
 |---|---|
 | `DATABASE_URL` | подключение к PostgreSQL |
-| `DROM_SEGMENT` | марка и модель в адресе Drom, по умолчанию `lada/vesta` |
-| `DROM_REGIONS` | коды регионов Drom через запятую, по умолчанию ЦФО и ПФО |
+| `DROM_SEGMENTS` | что собирать: `марка/модель@регионы` через `;`, регионы — коды Drom через запятую. По умолчанию Lada Vesta в ЦФО и ПФО и Toyota Camry в Москве и области |
 | `DROM_REQUEST_INTERVAL` | не чаще одного запроса к Drom за интервал, по умолчанию `3s` |
 | `CRAWL_INTERVAL` | период прохода по выдаче, по умолчанию `6h` |
-| `CRAWL_STALE_AFTER` | предупреждение, если столько не было успешного прохода, по умолчанию `12h` |
+| `CRAWL_STALE_AFTER` | предупреждение, если по сегменту столько не было успешного прохода, по умолчанию `12h` |
 | `METRICS_ADDR` | адрес `/metrics`, по умолчанию `localhost:9090` |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | куда слать предупреждения; без них они пишутся в лог |
 | `DROM_ARCHIVE_CSV` | путь к CSV архива Drom |
@@ -77,15 +76,15 @@ Get-Content .env | Where-Object { $_ -match '^\w+=' } | ForEach-Object { $k, $v 
 
 ## Сбор объявлений
 
-`liquidrive worker` раз в `CRAWL_INTERVAL` проходит по выдаче Drom во всех регионах из `DROM_REGIONS`. Запуск сразу начинает первый проход. Задачи хранятся в PostgreSQL (River), поэтому после перезапуска сбор продолжается с места остановки.
+`liquidrive worker` раз в `CRAWL_INTERVAL` проходит по выдаче Drom: каждая модель из `DROM_SEGMENTS` в каждом из своих регионов. Запуск сразу начинает первый проход. Задачи хранятся в PostgreSQL (River), поэтому после перезапуска сбор продолжается с места остановки.
 
 - Выдача даёт наблюдение по каждому объявлению: цена, пробег, признак продажи. Drom отдаёт не больше 100 страниц по 20 объявлений на запрос; если регион больше, запрос делится по годам выпуска.
 - Карточка запрашивается у новых объявлений, у изменившихся и у пропавших из выдачи. Последних ищем только после полностью завершённого прохода по региону. Одна карточка запрашивается не чаще раза в 6 часов.
 - Все запросы идут через общий лимит `DROM_REQUEST_INTERVAL`. На 429 и 5xx клиент повторяет запрос с паузой, на 403 задача отменяется без повторов и уходит предупреждение. Обходить блокировки сборщик не пытается.
 - Страницы, которые не удалось разобрать, хранятся 14 дней в `parse_failure`.
-- Предупреждения: блокировка доступа и отсутствие успешного прохода дольше `CRAWL_STALE_AFTER`.
+- Предупреждения: блокировка доступа и отсутствие успешного прохода по сегменту дольше `CRAWL_STALE_AFTER`.
 
-Метрики Prometheus на `METRICS_ADDR/metrics`: `drom_requests_total{code}`, `drom_request_duration_seconds`, `listings_new_total`, `listings_changed_total`, `drom_parse_errors_total`, `drom_blocked_total`, `crawl_runs_total{status}`, `river_queue_depth`.
+Метрики Prometheus на `METRICS_ADDR/metrics`: `drom_requests_total{code}`, `drom_request_duration_seconds`, `listings_new_total{segment}`, `listings_changed_total{segment}`, `drom_parse_errors_total`, `drom_blocked_total`, `crawl_runs_total{segment,status}`, `river_queue_depth`.
 
 ## Схема живых данных
 

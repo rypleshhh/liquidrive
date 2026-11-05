@@ -44,9 +44,11 @@ type crawlAllWorker struct {
 }
 
 func (w *crawlAllWorker) Work(ctx context.Context, _ *river.Job[CrawlAllArgs]) error {
-	params := make([]river.InsertManyParams, 0, len(w.cfg.Regions))
-	for _, r := range w.cfg.Regions {
-		params = append(params, river.InsertManyParams{Args: CrawlRegionArgs{Segment: w.cfg.Segment, Region: r}})
+	var params []river.InsertManyParams
+	for _, s := range w.cfg.Segments {
+		for _, r := range s.Regions {
+			params = append(params, river.InsertManyParams{Args: CrawlRegionArgs{Segment: s.Path, Region: r}})
+		}
 	}
 	if _, err := river.ClientFromContext[pgx.Tx](ctx).InsertMany(ctx, params); err != nil {
 		return fmt.Errorf("enqueue regions: %w", err)
@@ -87,7 +89,7 @@ func (w *crawlRegionWorker) Work(ctx context.Context, job *river.Job[CrawlRegion
 		msg := err.Error()
 		res.errText = &msg
 	}
-	w.metrics.CrawlRuns.WithLabelValues(res.status).Inc()
+	w.metrics.CrawlRuns.WithLabelValues(a.Segment, res.status).Inc()
 	finishErr := q.FinishCrawlRun(context.WithoutCancel(ctx), store.FinishCrawlRunParams{
 		ID: runID, FinishedAt: ptr(time.Now()), Status: res.status, Pages: res.pages,
 		Listings: res.listings, Total: res.total, Error: res.errText,
@@ -138,7 +140,7 @@ func (w *crawlRegionWorker) crawl(ctx context.Context, a CrawlRegionArgs, starte
 				"region", a.Region, "year", a.YearFrom, "total", sp.Total)
 		}
 
-		if err := w.record(ctx, a.Region, sp.Items, at); err != nil {
+		if err := w.record(ctx, a.Segment, a.Region, sp.Items, at); err != nil {
 			return err
 		}
 		res.listings += int32(len(sp.Items))
@@ -158,7 +160,7 @@ func (w *crawlRegionWorker) crawl(ctx context.Context, a CrawlRegionArgs, starte
 }
 
 // record пишет страницу и в той же транзакции ставит карточки новых и изменившихся объявлений.
-func (w *crawlRegionWorker) record(ctx context.Context, region int16, items []drom.SearchItem, at time.Time) error {
+func (w *crawlRegionWorker) record(ctx context.Context, segment string, region int16, items []drom.SearchItem, at time.Time) error {
 	var newCount, changedCount int
 	err := pgx.BeginFunc(ctx, w.pool, func(tx pgx.Tx) error {
 		newCount, changedCount = 0, 0
@@ -189,8 +191,8 @@ func (w *crawlRegionWorker) record(ctx context.Context, region int16, items []dr
 	if err != nil {
 		return fmt.Errorf("record page: %w", err)
 	}
-	w.metrics.ListingsNew.Add(float64(newCount))
-	w.metrics.ListingsChanged.Add(float64(changedCount))
+	w.metrics.ListingsNew.WithLabelValues(segment).Add(float64(newCount))
+	w.metrics.ListingsChanged.WithLabelValues(segment).Add(float64(changedCount))
 	return nil
 }
 
