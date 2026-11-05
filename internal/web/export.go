@@ -61,7 +61,7 @@ func (s *server) exportCSV(w http.ResponseWriter, r *http.Request) {
 			optInt(row.MileageKm), regionName(row.RegionCode), csvLabel(transmissionLabels, row.Transmission),
 			csvLabel(fuelLabels, row.Fuel), csvLabel(driveLabels, row.Drive), csvLabel(bodyLabels, row.Body),
 			optFloat(row.EngineVolume, 1), optFloat(row.PowerHP, 0), csvLabel(sellerLabels, row.Seller),
-			row.Date.In(time.Local).Format(time.DateOnly),
+			row.Date.Format(time.DateOnly), // как в таблице: дата архива календарная, живые — в поясе процесса
 		})
 	})
 	cw.Flush()

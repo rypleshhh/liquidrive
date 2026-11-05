@@ -22,7 +22,7 @@ type Source struct {
 	Base    string // условие, которое действует всегда; пусто — нет
 	URL     string // адрес объявления
 	Key     string // id объявления Drom для страницы истории; NULL — страницы нет (архив)
-	Date    string // дата для таблицы: публикация в архиве, первое появление у живых
+	Date    string // дата для таблицы: публикация в архиве, первое появление у живых; печатается без перевода пояса
 	Age     string // возраст машины в годах: на момент публикации в архиве, на сегодня у живых
 	Columns Columns
 	Args    map[string]any // значения параметров из Base и Age; имена начинаются с src_
@@ -84,7 +84,10 @@ func (s Source) and(cond, param string, value any) Source {
 
 // Archive — архив Drom 2007–2025.
 var Archive = Source{
-	From: "archive.drom_listing a", URL: "a.url", Key: "NULL::bigint", Date: "a.published_on::timestamptz",
+	// Дата публикации календарная: timestamp без пояса приходит в Go полуночью UTC и печатается
+	// как есть. Через timestamptz она стала бы полуночью пояса сеанса и могла бы съехать на день
+	// при печати в поясе процесса.
+	From: "archive.drom_listing a", URL: "a.url", Key: "NULL::bigint", Date: "a.published_on::timestamp",
 	Age: "(extract(year FROM a.published_on)::int - a.year)", Columns: ArchiveColumns,
 }
 

@@ -36,6 +36,7 @@ type calcView struct {
 	formErr     string // ошибка в форме поправки
 	summary     explorer.Summary
 	estimate    *float64
+	noEstimate  string // почему оценки нет
 	adjustments []store.CalculationAdjustmentsRow
 	analogs     []explorer.Row
 	excluded    []explorer.Row
@@ -229,7 +230,7 @@ func addAdjustment(ctx context.Context, q *store.Queries, id int64, _ Request, r
 		if err != nil {
 			return err
 		}
-		if pct, _ := adjustmentSums(adj); pct+p.Value <= -100 {
+		if pct, _ := adjustmentSums(append(adj, store.CalculationAdjustmentsRow{Kind: "pct", Value: p.Value})); pct <= -100 {
 			return userError("сумма процентных поправок должна быть больше −100 %")
 		}
 	}
@@ -274,7 +275,6 @@ func (s *server) loadCalc(ctx context.Context, id int64) (calcView, error) {
 	if v.adjustments, err = q.CalculationAdjustments(ctx, id); err != nil {
 		return v, err
 	}
-	v.nExcluded = len(keys)
 
 	g, gctx := errgroup.WithContext(ctx)
 	analogs := src.Without(keys)
@@ -292,7 +292,17 @@ func (s *server) loadCalc(ctx context.Context, id int64) (calcView, error) {
 	if err := g.Wait(); err != nil {
 		return v, err
 	}
-	if v.summary.Count > 0 {
+	if len(keys) > 0 {
+		v.nExcluded = len(v.excluded) // ключ без строки в выборке ничего не исключает
+	}
+	// Проверка при добавлении поправки не закрывает удаление и одновременные запросы, поэтому
+	// окончательная проверка — здесь, где строится оценка.
+	switch pct, _ := adjustmentSums(v.adjustments); {
+	case v.summary.Count == 0:
+		v.noEstimate = "Аналогов не осталось — оценивать не по чему."
+	case pct <= -100:
+		v.noEstimate = "Сумма процентных поправок — −100 % или меньше: оценки нет. Удалите или измените поправку."
+	default:
 		e := estimate(v.summary.Quantiles[2], v.adjustments)
 		v.estimate = &e
 	}
@@ -320,7 +330,9 @@ func estimate(median float64, adj []store.CalculationAdjustmentsRow) float64 {
 	return median*(1+pct/100) + rub
 }
 
-// adjustmentSums — сумма процентных и сумма рублёвых поправок.
+// adjustmentSums — сумма процентных и сумма рублёвых поправок. Поправки хранятся с двумя
+// знаками, и суммы округляются так же: иначе −0,02 − 65,32 − 34,66 даёт −99,99999999999999,
+// а не −100.
 func adjustmentSums(adj []store.CalculationAdjustmentsRow) (pct, rub float64) {
 	for _, a := range adj {
 		if a.Kind == "pct" {
@@ -329,7 +341,7 @@ func adjustmentSums(adj []store.CalculationAdjustmentsRow) (pct, rub float64) {
 			rub += a.Value
 		}
 	}
-	return pct, rub
+	return math.Round(pct*100) / 100, math.Round(rub*100) / 100
 }
 
 // parseAdjustment разбирает поправку из формы. Число можно писать по-русски: «−5,5», «50 000».

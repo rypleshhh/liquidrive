@@ -66,7 +66,7 @@ templ calcBody(v calcView) {
 						<p class="estimate"><strong>{ rub(*v.estimate) }</strong></p>
 						<p><small>{ estimateFormula(v) }</small></p>
 					} else {
-						<p>Аналогов не осталось — оценивать не по чему.</p>
+						<p>{ v.noEstimate }</p>
 					}
 				</article>
 				<article>

@@ -201,4 +201,18 @@ func TestCalculationHTTP(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT analogs FROM calculation WHERE id = $1`, broken).Scan(&analogs); err != nil || analogs != 7 {
 		t.Errorf("snapshot of a broken calculation: analogs = %d, %v; want 7 kept", analogs, err)
 	}
+
+	// сумма процентов −100 % мимо проверки при добавлении (удаление, одновременные запросы):
+	// оценки нет, в списке — пусто, а не ноль или минус
+	if _, err := pool.Exec(ctx, `INSERT INTO calculation_adjustment (calculation_id, name, kind, value)
+		VALUES (1, 'a', 'pct', -0.02), (1, 'b', 'pct', -65.32), (1, 'c', 'pct', -34.66)`); err != nil {
+		t.Fatal(err)
+	}
+	if body = post("/calc/1/include", url.Values{"key": {"5"}}); !strings.Contains(body, "оценки нет") || strings.Contains(body, `class="estimate"`) {
+		t.Errorf("percent sum of −100 %% must leave no estimate:\n%s", body)
+	}
+	var est *int64
+	if err := pool.QueryRow(ctx, `SELECT estimate_rub FROM calculation WHERE id = 1`).Scan(&est); err != nil || est != nil {
+		t.Errorf("saved estimate = %v, %v; want NULL", est, err)
+	}
 }

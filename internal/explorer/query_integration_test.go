@@ -12,6 +12,39 @@ import (
 	"github.com/rypleshhh/liquidrive/internal/testdb"
 )
 
+// Дата публикации архива календарная: от часового пояса сеанса базы она не зависит.
+func TestArchiveDateIsCalendar(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := context.Background()
+	_, err := pool.Exec(ctx, `
+		INSERT INTO archive.drom_listing (row_num, external_id, url, city_slug, brand_slug, model_slug, name, year,
+		                                  published_on, price_rub, city, region, region_code, macro_region,
+		                                  no_reference_config)
+		VALUES (1, 1, 'https://auto.drom.ru/x/1.html', 'moscow', 'lada', 'vesta', 'Lada Vesta', 2020,
+		        DATE '2024-05-01', 1000000, 'Москва', 'Москва', 77, 'ЦФО', false)`)
+	if err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Release()
+	q := explorer.Query{Where: "a.model_slug = @model", OrderBy: "a.row_num", Args: map[string]any{"model": "vesta"}}
+	for _, tz := range []string{"Pacific/Kiritimati", "America/Los_Angeles", "UTC"} {
+		if _, err := conn.Exec(ctx, "SELECT set_config('TimeZone', $1, false)", tz); err != nil {
+			t.Fatal(err)
+		}
+		rows, err := explorer.Listings(ctx, conn, explorer.Archive, q, 1)
+		if err != nil || len(rows) != 1 {
+			t.Fatalf("Listings: %v, %d rows", err, len(rows))
+		}
+		if got := rows[0].Date.Format(time.DateOnly); got != "2024-05-01" {
+			t.Errorf("session time zone %s: date %s, want 2024-05-01", tz, got)
+		}
+	}
+}
+
 // «Рынок на дату»: в выборку попадают объявления, активные в момент at, с ценой того момента.
 func TestLiveAsOf(t *testing.T) {
 	pool := testdb.New(t)

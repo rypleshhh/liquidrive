@@ -19,6 +19,17 @@ func TestEstimate(t *testing.T) {
 	}
 }
 
+func TestAdjustmentSums(t *testing.T) {
+	adj := []store.CalculationAdjustmentsRow{
+		{Kind: "pct", Value: -0.02}, {Kind: "pct", Value: -65.32}, {Kind: "pct", Value: -34.66},
+		{Kind: "rub", Value: 0.1}, {Kind: "rub", Value: 0.2},
+	}
+	// в float64 это −99,99999999999999 и 0,30000000000000004
+	if pct, rub := adjustmentSums(adj); pct != -100 || rub != 0.3 {
+		t.Errorf("adjustmentSums = %v, %v; want -100, 0.3", pct, rub)
+	}
+}
+
 func TestParseAdjustment(t *testing.T) {
 	for _, tc := range []struct {
 		kind, value string

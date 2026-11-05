@@ -107,7 +107,7 @@ func (s *server) explorer(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) summary(w http.ResponseWriter, r *http.Request) {
-	src, q, ok := s.prepare(w, r)
+	_, src, q, ok := s.prepare(w, r)
 	if !ok {
 		return
 	}
@@ -122,7 +122,7 @@ func (s *server) summary(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) table(w http.ResponseWriter, r *http.Request) {
-	src, q, ok := s.prepare(w, r)
+	req, src, q, ok := s.prepare(w, r)
 	if !ok {
 		return
 	}
@@ -133,12 +133,12 @@ func (s *server) table(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	s.render(w, r, tableBlock(rows, tableLimit, dateLabel(src.From == explorer.Archive.From), r.URL.RawQuery))
+	s.render(w, r, tableBlock(rows, tableLimit, dateLabel(req.Source == SourceArchive), r.URL.RawQuery))
 }
 
 // charts — три запроса для графиков идут параллельно, каждый на своём соединении пула.
 func (s *server) charts(w http.ResponseWriter, r *http.Request) {
-	src, q, ok := s.prepare(w, r)
+	_, src, q, ok := s.prepare(w, r)
 	if !ok {
 		return
 	}
@@ -166,13 +166,13 @@ func (s *server) charts(w http.ResponseWriter, r *http.Request) {
 }
 
 // prepare разбирает выборку блока и собирает условия. Ошибку пользователя показывает в блоке.
-func (s *server) prepare(w http.ResponseWriter, r *http.Request) (explorer.Source, explorer.Query, bool) {
-	_, src, q, err := s.selection(r)
+func (s *server) prepare(w http.ResponseWriter, r *http.Request) (Request, explorer.Source, explorer.Query, bool) {
+	req, src, q, err := s.selection(r)
 	if err != nil {
 		s.render(w, r, blockError(err.Error()))
-		return explorer.Source{}, explorer.Query{}, false
+		return req, explorer.Source{}, explorer.Query{}, false
 	}
-	return src, q, true
+	return req, src, q, true
 }
 
 // selection — источник и условия выборки из адреса запроса. Ошибка — ошибка пользователя.
