@@ -39,12 +39,12 @@ func (s *server) exportCSV(w http.ResponseWriter, r *http.Request) {
 	// statement_timeout оборвал бы выгрузку. Транзакция только читающая, SET LOCAL живёт до её конца.
 	tx, err := s.db.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
 	if err != nil {
-		s.failPlain(w, r, err)
+		s.failPage(w, r, "export csv", err)
 		return
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
 	if _, err := tx.Exec(ctx, "SET LOCAL statement_timeout = '"+strconv.Itoa(int(exportTimeout/time.Millisecond))+"'"); err != nil {
-		s.failPlain(w, r, err)
+		s.failPage(w, r, "export csv", err)
 		return
 	}
 
@@ -72,12 +72,6 @@ func (s *server) exportCSV(w http.ResponseWriter, r *http.Request) {
 		// заголовки уже отправлены: обрыв выгрузки виден только в логе и по неполному файлу
 		s.log.Error("export csv", "query", r.URL.RawQuery, "err", err)
 	}
-}
-
-// failPlain — ошибка сервера до начала выгрузки: подробности в лог, клиенту — 500.
-func (s *server) failPlain(w http.ResponseWriter, r *http.Request, err error) {
-	s.log.Error("export csv", "query", r.URL.RawQuery, "err", err)
-	http.Error(w, "Не удалось выполнить запрос, подробности в логе сервера.", http.StatusInternalServerError)
 }
 
 // csvURL — ссылка только на Drom. Остальные поля выгрузки — числа и значения из справочника,

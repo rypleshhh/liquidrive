@@ -23,7 +23,10 @@ templ layout(title string, a assets) {
 			<header class="container-fluid">
 				<nav>
 					<ul><li><strong>Liquidrive</strong></li></ul>
-					<ul><li><a href="/explorer">Explorer</a></li></ul>
+					<ul>
+						<li><a href="/explorer">Explorer</a></li>
+						<li><a href="/calc">Расчёты</a></li>
+					</ul>
 				</nav>
 			</header>
 			<main class="container-fluid">
@@ -124,6 +127,13 @@ templ results(query, err string) {
 		if err != "" {
 			<p class="error">{ err }</p>
 		} else if query != "" {
+			<form method="post" action="/calc" class="calc-create">
+				<input type="hidden" name="query" value={ query }/>
+				<fieldset role="group">
+					<input name="name" placeholder="Название расчёта (необязательно)" aria-label="Название расчёта"/>
+					<button type="submit">Создать расчёт</button>
+				</fieldset>
+			</form>
 			<div hx-get={ "/explorer/summary?" + query } hx-trigger="load" hx-swap="outerHTML">
 				<p aria-busy="true">Считаю сводку…</p>
 			</div>
@@ -172,29 +182,13 @@ templ tableBlock(rows []explorer.Row, limit int, dateLabel, query string) {
 		} else {
 			<div class="overflow-auto">
 				<table class="listings striped">
-					<thead>
-						<tr>
-							<th>Год</th><th>Цена</th><th>Пробег</th><th>Регион</th><th>Коробка</th>
-							<th>Двигатель</th><th>Кузов</th><th>Продавец</th><th>{ dateLabel }</th><th></th>
-						</tr>
-					</thead>
+					@listingHead(dateLabel)
 					<tbody>
 						for _, r := range rows {
 							<tr>
-								<td>{ ptrNum(r.Year) }</td>
-								<td class="num">{ rub(float64(r.PriceRub)) }</td>
-								<td class="num">{ km(r.MileageKm) }</td>
-								<td>{ regionName(r.RegionCode) }</td>
-								<td>{ label(transmissionLabels, r.Transmission) }</td>
-								<td>{ engine(r.EngineVolume, r.PowerHP) }</td>
-								<td>{ label(bodyLabels, r.Body) }</td>
-								<td>{ label(sellerLabels, r.Seller) }</td>
-								<td>{ r.Date.Format("02.01.2006") }</td>
+								@listingCells(r)
 								<td>
-									if r.ExternalID != nil {
-										<a href={ listingURL(*r.ExternalID) }>история</a> ·
-									}
-									<a href={ dromURL(r.URL) } target="_blank" rel="noreferrer">Drom</a>
+									@listingLinks(r)
 								</td>
 							</tr>
 						}
@@ -206,6 +200,34 @@ templ tableBlock(rows []explorer.Row, limit int, dateLabel, query string) {
 			}
 		}
 	</article>
+}
+
+templ listingHead(dateLabel string) {
+	<thead>
+		<tr>
+			<th>Год</th><th>Цена</th><th>Пробег</th><th>Регион</th><th>Коробка</th>
+			<th>Двигатель</th><th>Кузов</th><th>Продавец</th><th>{ dateLabel }</th><th></th>
+		</tr>
+	</thead>
+}
+
+templ listingCells(r explorer.Row) {
+	<td>{ ptrNum(r.Year) }</td>
+	<td class="num">{ rub(float64(r.PriceRub)) }</td>
+	<td class="num">{ km(r.MileageKm) }</td>
+	<td>{ regionName(r.RegionCode) }</td>
+	<td>{ label(transmissionLabels, r.Transmission) }</td>
+	<td>{ engine(r.EngineVolume, r.PowerHP) }</td>
+	<td>{ label(bodyLabels, r.Body) }</td>
+	<td>{ label(sellerLabels, r.Seller) }</td>
+	<td>{ r.Date.Format("02.01.2006") }</td>
+}
+
+templ listingLinks(r explorer.Row) {
+	if r.ExternalID != nil {
+		<a href={ listingURL(*r.ExternalID) }>история</a> ·
+	}
+	<a href={ dromURL(r.URL) } target="_blank" rel="noreferrer">Drom</a>
 }
 
 templ chartsBlock(c chartSet) {

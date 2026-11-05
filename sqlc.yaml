@@ -27,3 +27,5 @@ sql:
             go_type:
               type: float64
               pointer: true
+          - db_type: pg_catalog.numeric
+            go_type: float64

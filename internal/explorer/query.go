@@ -3,6 +3,7 @@ package explorer
 import (
 	"context"
 	"fmt"
+	"maps"
 	"strconv"
 	"time"
 
@@ -54,6 +55,31 @@ func (s Source) args(q Query) (pgx.NamedArgs, error) {
 		out[k] = v
 	}
 	return out, nil
+}
+
+// Without — источник без строк с ключами keys (Columns.ID текстом): аналоги, исключённые
+// из расчёта. Исходный источник не меняется.
+func (s Source) Without(keys []string) Source {
+	if len(keys) == 0 {
+		return s
+	}
+	return s.and("("+s.Columns.ID+")::text <> ALL(@src_without::text[])", "src_without", keys)
+}
+
+// Only — только строки с ключами keys: исключённые аналоги для списка «вернуть».
+func (s Source) Only(keys []string) Source {
+	return s.and("("+s.Columns.ID+")::text = ANY(@src_only::text[])", "src_only", keys)
+}
+
+func (s Source) and(cond, param string, value any) Source {
+	if s.Base != "" {
+		cond = s.Base + " AND " + cond
+	}
+	args := make(map[string]any, len(s.Args)+1)
+	maps.Copy(args, s.Args)
+	args[param] = value
+	s.Base, s.Args = cond, args
+	return s
 }
 
 // Archive — архив Drom 2007–2025.
@@ -111,6 +137,7 @@ func Summarize(ctx context.Context, db DB, src Source, q Query) (Summary, error)
 
 // Row — объявление в таблице выборки.
 type Row struct {
+	ID           string // Columns.ID текстом: ключ для исключения из расчёта
 	URL          string
 	ExternalID   *int64 // есть только у живых объявлений
 	Year         *int16
@@ -141,9 +168,9 @@ func Listings(ctx context.Context, db DB, src Source, q Query, limit int) ([]Row
 // выгружается CSV на десятки тысяч строк.
 func EachListing(ctx context.Context, db DB, src Source, q Query, limit int, fn func(Row) error) error {
 	c := src.Columns
-	sql := fmt.Sprintf(`SELECT %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::float8, %s::float8, %s, %s
+	sql := fmt.Sprintf(`SELECT (%s)::text, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::float8, %s::float8, %s, %s
 		FROM %s WHERE %s ORDER BY %s LIMIT %s`,
-		src.URL, src.Key, c.Year, c.Price, c.Mileage, c.Region, c.Transmission, c.Fuel, c.Drive, c.Body,
+		c.ID, src.URL, src.Key, c.Year, c.Price, c.Mileage, c.Region, c.Transmission, c.Fuel, c.Drive, c.Body,
 		c.Engine, c.Power, c.Seller, src.Date, src.From, src.where(q), q.OrderBy, strconv.Itoa(limit))
 	args, err := src.args(q)
 	if err != nil {
@@ -156,7 +183,7 @@ func EachListing(ctx context.Context, db DB, src Source, q Query, limit int, fn 
 	defer rows.Close()
 	for rows.Next() {
 		var x Row
-		err := rows.Scan(&x.URL, &x.ExternalID, &x.Year, &x.PriceRub, &x.MileageKm, &x.RegionCode, &x.Transmission,
+		err := rows.Scan(&x.ID, &x.URL, &x.ExternalID, &x.Year, &x.PriceRub, &x.MileageKm, &x.RegionCode, &x.Transmission,
 			&x.Fuel, &x.Drive, &x.Body, &x.EngineVolume, &x.PowerHP, &x.Seller, &x.Date)
 		if err != nil {
 			return fmt.Errorf("listings: %w", err)

@@ -72,8 +72,16 @@ func New(ctx context.Context, db *pgxpool.Pool, build BuildFunc, log *slog.Logge
 	mux.HandleFunc("GET /explorer/charts", s.charts)
 	mux.HandleFunc("GET /listing/{id}", s.listing)
 	mux.HandleFunc("GET /explorer/export.csv", s.exportCSV)
+	mux.HandleFunc("GET /calc", s.calcList)
+	mux.HandleFunc("POST /calc", s.createCalc)
+	mux.HandleFunc("GET /calc/{id}", s.calcPage)
+	mux.HandleFunc("POST /calc/{id}/delete", s.deleteCalc)
+	mux.HandleFunc("POST /calc/{id}/exclude", s.calcAction(excludeAnalog))
+	mux.HandleFunc("POST /calc/{id}/include", s.calcAction(includeAnalog))
+	mux.HandleFunc("POST /calc/{id}/adjustments", s.calcAction(addAdjustment))
+	mux.HandleFunc("POST /calc/{id}/adjustments/{adj}/delete", s.calcAction(deleteAdjustment))
 
-	// POST-запросы появятся с расчётами; защита от CSRF по Sec-Fetch-Site/Origin, без токенов.
+	// POST-запросы расчётов защищены от CSRF по Sec-Fetch-Site/Origin, без токенов.
 	return securityHeaders(http.NewCrossOriginProtection().Handler(mux)), nil
 }
 
@@ -175,18 +183,24 @@ func (s *server) selection(r *http.Request) (Request, explorer.Source, explorer.
 	if err != nil {
 		return req, explorer.Source{}, explorer.Query{}, err
 	}
+	src, q, err := s.resolve(req)
+	return req, src, q, err
+}
+
+// resolve — источник и условия для разобранной выборки.
+func (s *server) resolve(req Request) (explorer.Source, explorer.Query, error) {
 	src := explorer.Live
 	switch {
 	case req.Source == SourceArchive:
 		src = explorer.Archive
 	case !req.AsOf.IsZero():
 		if err := s.checkAsOf(req.AsOf); err != nil {
-			return req, explorer.Source{}, explorer.Query{}, err
+			return explorer.Source{}, explorer.Query{}, err
 		}
 		src = explorer.LiveAsOf(req.AsOf)
 	}
 	q, err := s.build(src.Columns, req.Filter)
-	return req, src, q, err
+	return src, q, err
 }
 
 // checkAsOf: вне периода сбора выборка была бы пустой без объяснения причины.
