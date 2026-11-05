@@ -74,7 +74,7 @@ type ArchiveDromListing struct {
 	Views             *int32
 	Hidden            *bool
 	EngineVolumeL     *float64
-	EngineType        *string
+	Fuel              *string
 	PowerHp           *float64
 	Transmission      *string
 	Drive             *string
@@ -84,7 +84,7 @@ type ArchiveDromListing struct {
 	Restyling         *int16
 	Color             *string
 	Configurations    []string
-	SellerType        *string
+	Seller            *string
 	SellerTenure      *string
 	SpecialMarks      *string
 	BodyTypes         []string
@@ -99,6 +99,8 @@ type ArchiveDromListing struct {
 	Corrected         []string
 	CorrectedFrom     []byte
 	NoReferenceConfig bool
+	Body              *string
+	RegionCode        *int16
 }
 
 type CrawlRun struct {
@@ -138,6 +140,13 @@ type Listing struct {
 	RepostCandidateOf pgtype.UUID
 	IsNew             bool
 	LocationCountryID *int16
+	Transmission      *string
+	Fuel              *string
+	Drive             *string
+	Body              *string
+	EngineVolumeL     *float64
+	PowerHp           *int16
+	Seller            *string
 }
 
 type ListingEvent struct {

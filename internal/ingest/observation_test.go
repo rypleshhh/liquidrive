@@ -129,8 +129,8 @@ func TestSearchObservationHash(t *testing.T) {
 		if bytes.Equal(got.hash, base.hash) {
 			t.Errorf("%s: hash did not change with marks", name)
 		}
-		if got.marks.New != marked.New || (got.marks.CountryID == nil) != (marked.CountryID == nil) {
-			t.Errorf("%s: marks = %+v", name, *got.marks)
+		if got.attrs.New != marked.New || (got.attrs.CountryID == nil) != (marked.CountryID == nil) {
+			t.Errorf("%s: attrs = %+v", name, *got.attrs)
 		}
 	}
 
@@ -150,6 +150,25 @@ func TestSearchObservationHash(t *testing.T) {
 	sold.Sold = true
 	if got, _ := searchObservation(sold); got.state.Status != statusSold {
 		t.Errorf("status = %s, want sold", got.state.Status)
+	}
+}
+
+func TestSearchAttrs(t *testing.T) {
+	item := drom.SearchItem{
+		Attributes: []string{"1.6 л (106 л.с.)", "бензин", "механика", "передний", "80 000 км"},
+		FrameType:  3, Dealer: true,
+	}
+	a := attrsOf(item)
+	if deref(a.Transmission) != "manual" || deref(a.Fuel) != "petrol" || deref(a.Drive) != "fwd" ||
+		deref(a.Body) != "wagon" || a.Seller != "dealer" ||
+		a.EngineVolume == nil || *a.EngineVolume != 1.6 || a.PowerHP == nil || *a.PowerHP != 106 {
+		t.Errorf("attrs = %+v", *a)
+	}
+
+	// незнакомый код кузова и пустые атрибуты дают NULL, продавец по умолчанию — частник
+	a = attrsOf(drom.SearchItem{FrameType: 99})
+	if a.Body != nil || a.Transmission != nil || a.EngineVolume != nil || a.Seller != "private" {
+		t.Errorf("empty attrs = %+v", *a)
 	}
 }
 

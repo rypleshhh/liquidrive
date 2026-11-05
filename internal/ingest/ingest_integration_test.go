@@ -134,11 +134,21 @@ func TestReprocessRebuildsSameState(t *testing.T) {
 	if err != nil || newCars != 4 || abroad != 1 {
 		t.Fatalf("new = %d, abroad = %d, err %v; want 4, 1", newCars, abroad, err)
 	}
+	// признаки выдачи разобраны у всех объявлений фикстуры; у новых машин Drom вместо привода
+	// показывает цвет, поэтому привод у них может быть пустым
+	var missing int
+	err = pool.QueryRow(context.Background(), `SELECT count(*) FROM listing
+		WHERE transmission IS NULL OR fuel IS NULL OR body IS NULL OR engine_volume_l IS NULL
+		   OR seller IS NULL OR (drive IS NULL AND NOT is_new)`).Scan(&missing)
+	if err != nil || missing != 0 {
+		t.Fatalf("listings without search attributes = %d, err %v", missing, err)
+	}
 
 	exec(t, pool, "DELETE FROM listing_event")
 	exec(t, pool, "UPDATE listing_observation SET status = 'active', price_rub = NULL, mileage_km = NULL")
 	exec(t, pool, `UPDATE listing SET status = 'active', price_rub = NULL, mileage_km = NULL,
-		is_new = false, location_country_id = NULL`)
+		is_new = false, location_country_id = NULL, transmission = NULL, fuel = NULL, drive = NULL,
+		body = NULL, engine_volume_l = NULL, power_hp = NULL, seller = NULL`)
 
 	stats, err := Reprocess(context.Background(), pool, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
@@ -262,7 +272,10 @@ func dumpState(t *testing.T, pool *pgxpool.Pool) string {
 		`SELECT l.external_id, o.observed_at, o.kind, o.status, coalesce(o.price_rub, -1), coalesce(o.mileage_km, -1)
 		 FROM listing_observation o JOIN listing l ON l.id = o.listing_id ORDER BY 1, 2, 3`,
 		`SELECT external_id, status, coalesce(price_rub, -1), coalesce(mileage_km, -1), is_new,
-		        coalesce(location_country_id, -1) FROM listing ORDER BY 1`,
+		        coalesce(location_country_id, -1), coalesce(transmission, '-'), coalesce(fuel, '-'),
+		        coalesce(drive, '-'), coalesce(body, '-'), coalesce(engine_volume_l, -1),
+		        coalesce(power_hp, -1), coalesce(seller, '-')
+		 FROM listing ORDER BY 1`,
 	} {
 		rows, err := pool.Query(context.Background(), q)
 		if err != nil {

@@ -62,22 +62,24 @@ func TestParseRecordValid(t *testing.T) {
 		Views:          ptr(int32(427)),
 		Hidden:         ptr(false),
 		EngineVolumeL:  ptr(1.6),
-		EngineType:     ptr("бензин"),
+		Fuel:           ptr("petrol"),
 		PowerHP:        ptr(73.2),
-		Transmission:   ptr("АКПП"),
-		Drive:          ptr("передний"),
+		Transmission:   ptr("automatic"),
+		Drive:          ptr("fwd"),
 		MileageKm:      ptr(int32(185000)),
 		Steering:       ptr("правый"),
 		Generation:     ptr(int16(10)),
 		Restyling:      ptr(int16(1)),
 		Color:          ptr("серебристый"),
 		Configurations: []string{"1.6 AT Luxel", "1.6 AT X"},
-		SellerType:     ptr("Частное лицо"),
+		Seller:         ptr("private"),
 		SellerTenure:   ptr("7 лет на Дроме"),
 		BodyTypes:      []string{"седан"},
+		Body:           ptr("sedan"),
 		VINMask:        ptr("XTA**************"),
 		City:           "Новосибирск",
 		Region:         "Новосибирская область",
+		RegionCode:     ptr(int16(54)),
 		MacroRegion:    "СФО",
 		OwnersCount:    ptr(int16(4)),
 		Imputed:        []string{"power_hp", "configurations"},
@@ -134,7 +136,7 @@ func TestParseRecordOptionalEmpty(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parseRecord: %v", err)
 	}
-	if r.MileageKm != nil || r.SellerType != nil || r.Configurations != nil || r.CorrectedFrom != nil {
+	if r.MileageKm != nil || r.Seller != nil || r.Configurations != nil || r.CorrectedFrom != nil {
 		t.Errorf("expected empty optionals, got %+v", r)
 	}
 	for i, v := range r.values() {
@@ -240,4 +242,28 @@ func deref(s *string) string {
 		return "<nil>"
 	}
 	return *s
+}
+
+func TestParseRecordVehicleDictionary(t *testing.T) {
+	row := validRow()
+	row[colTransmission] = "гидромуфта" // нет в словаре
+	row[colDrive] = "двигатель посередине (MID)"
+	row[colBodyTypes] = "седан//универсал"
+	row[colRegion] = "Минск"
+	row[colSeller] = "Фирма"
+	r, err := parseRecord(row)
+	if err != nil {
+		t.Fatalf("parseRecord: %v", err)
+	}
+	if r.Transmission != nil || r.Drive != nil || r.Body != nil || r.RegionCode != nil {
+		t.Errorf("want NULL transmission, drive, body, region_code; got %v %v %v %v",
+			r.Transmission, r.Drive, r.Body, r.RegionCode)
+	}
+	if r.Seller == nil || *r.Seller != "dealer" {
+		t.Errorf("seller = %v, want dealer", r.Seller)
+	}
+	// незнакома только коробка: привод MID, разные кузова и зарубежный регион — известные случаи
+	if !reflect.DeepEqual(r.Unmapped, []string{"transmission"}) {
+		t.Errorf("unmapped = %q, want [transmission]", r.Unmapped)
+	}
 }

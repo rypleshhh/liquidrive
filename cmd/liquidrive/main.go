@@ -237,7 +237,7 @@ func importArchive(ctx context.Context, log *slog.Logger, args []string) error {
 	}
 	log.Info("import finished",
 		"read", stats.Read, "loaded", stats.Loaded, "rejected", stats.Rejected,
-		"corrections_unmapped", stats.CorrectionsUnmapped,
+		"corrections_unmapped", stats.CorrectionsUnmapped, "vehicle_unmapped", stats.Unmapped,
 		"elapsed", time.Since(started).Round(time.Second), "rejects_file", *rejectsPath)
 	return rejects.Close()
 }

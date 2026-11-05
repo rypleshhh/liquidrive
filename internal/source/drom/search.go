@@ -34,6 +34,7 @@ type SearchItem struct {
 	Sold       bool
 	Dealer     bool
 	Location   string
+	FrameType  int             // код типа кузова Drom; 0 — не указан
 	New        bool            // метка «новая машина у дилера»
 	CountryID  *int            // машина за границей: код страны Drom, 31 — Беларусь; nil — в России
 	Raw        json.RawMessage // исходный объект Drom, идёт в raw_snapshot
@@ -74,7 +75,8 @@ type bull struct {
 		Type    string          `json:"type"`
 		Payload json.RawMessage `json:"payload"`
 	} `json:"attributes"`
-	Marks []struct {
+	FrameType int `json:"frameType"`
+	Marks     []struct {
 		Type      int  `json:"type"`
 		CountryID *int `json:"locationCountryId"`
 	} `json:"marks"`
@@ -129,14 +131,15 @@ func ParseSearchItem(raw json.RawMessage) (SearchItem, error) {
 		return SearchItem{}, fmt.Errorf("missing id or url")
 	}
 	item := SearchItem{
-		ID:       b.BullID,
-		URL:      b.URL,
-		Title:    b.Title,
-		PriceRub: b.Price,
-		Sold:     b.Sold,
-		Dealer:   b.HasDealerName,
-		Location: b.Location,
-		Raw:      raw,
+		ID:        b.BullID,
+		URL:       b.URL,
+		Title:     b.Title,
+		PriceRub:  b.Price,
+		Sold:      b.Sold,
+		Dealer:    b.HasDealerName,
+		Location:  b.Location,
+		FrameType: b.FrameType,
+		Raw:       raw,
 	}
 	if b.Subtitle != nil {
 		item.Subtitle = *b.Subtitle

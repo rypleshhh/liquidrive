@@ -8,6 +8,7 @@ import (
 	"strconv"
 
 	"github.com/rypleshhh/liquidrive/internal/source/drom"
+	"github.com/rypleshhh/liquidrive/internal/vehicle"
 )
 
 const (
@@ -39,13 +40,21 @@ type observation struct {
 	payload []byte
 	hash    []byte
 	state   state
-	marks   *marks // только у выдачи
+	attrs   *searchAttrs // только у выдачи
 }
 
-// marks — признаки объявления из меток выдачи, хранятся в listing.
-type marks struct {
-	New       bool
-	CountryID *int16
+// searchAttrs — признаки объявления из выдачи. Хранятся в listing и берутся
+// из последнего наблюдения в выдаче.
+type searchAttrs struct {
+	New          bool
+	CountryID    *int16
+	Transmission *string
+	Fuel         *string
+	Drive        *string
+	Body         *string
+	EngineVolume *float64
+	PowerHP      *int16
+	Seller       string
 }
 
 // searchObservation: hash считается по полям, которые несут смысл. Порядок фото,
@@ -73,8 +82,26 @@ func searchObservation(item drom.SearchItem) (observation, error) {
 	if item.Sold {
 		st.Status = statusSold
 	}
-	m := &marks{New: item.New, CountryID: toInt16(item.CountryID)}
-	return observation{kind: kindSearch, payload: item.Raw, hash: hash, state: st, marks: m}, nil
+	return observation{kind: kindSearch, payload: item.Raw, hash: hash, state: st, attrs: attrsOf(item)}, nil
+}
+
+// attrsOf приводит признаки выдачи к словарю vehicle. Код кузова (frameType) в хэш снимка
+// не входит: кузов у объявления не меняется, а иначе у всех объявлений сменился бы хэш.
+func attrsOf(item drom.SearchItem) *searchAttrs {
+	f, _ := vehicle.ParseDromAttributes(item.Attributes)
+	a := &searchAttrs{
+		New: item.New, CountryID: toInt16(item.CountryID),
+		Transmission: nonEmpty(string(f.Transmission)), Fuel: nonEmpty(string(f.Fuel)),
+		Drive: nonEmpty(string(f.Drive)), EngineVolume: f.EngineVolumeL, PowerHP: toInt16(f.PowerHP),
+		Seller: string(vehicle.Private),
+	}
+	if b, ok := vehicle.BodyFromDromFrameType(item.FrameType); ok {
+		a.Body = nonEmpty(string(b))
+	}
+	if item.Dealer {
+		a.Seller = string(vehicle.Dealer)
+	}
+	return a
 }
 
 // cardObservation: просмотры растут при каждом заходе и в hash не входят.

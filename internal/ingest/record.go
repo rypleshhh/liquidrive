@@ -51,8 +51,10 @@ func RecordSearchItem(ctx context.Context, tx pgx.Tx, region int16, item drom.Se
 	}
 	row, err := q.UpsertListing(ctx, store.UpsertListingParams{
 		SourceID: sourceDrom, ExternalID: item.ID, Url: item.URL, BrandSlug: u.Brand, ModelSlug: u.Model,
-		RegionCode: region, City: city, Year: year, IsNew: obs.marks.New, LocationCountryID: obs.marks.CountryID,
-		SeenAt: at,
+		RegionCode: region, City: city, Year: year, SeenAt: at,
+		IsNew: obs.attrs.New, LocationCountryID: obs.attrs.CountryID,
+		Transmission: obs.attrs.Transmission, Fuel: obs.attrs.Fuel, Drive: obs.attrs.Drive, Body: obs.attrs.Body,
+		EngineVolumeL: obs.attrs.EngineVolume, PowerHp: obs.attrs.PowerHP, Seller: &obs.attrs.Seller,
 	})
 	if err != nil {
 		return Outcome{}, fmt.Errorf("upsert listing %d: %w", item.ID, err)

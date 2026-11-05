@@ -23,7 +23,8 @@ type Stats struct {
 	Read                int64 // записей в CSV без заголовка
 	Loaded              int64
 	Rejected            int64
-	CorrectionsUnmapped int64 // загружены без corrected_from
+	CorrectionsUnmapped int64            // загружены без corrected_from
+	Unmapped            map[string]int64 // по колонке: подписей, которых нет в словаре vehicle
 }
 
 // Load загружает CSV одной транзакцией: при ошибке в таблице остаётся прежнее содержимое.
@@ -138,6 +139,12 @@ func (s *rowSource) Next() bool {
 		rec.RowNum = s.stats.Read
 		if rec.correctionsUnmapped() {
 			s.stats.CorrectionsUnmapped++
+		}
+		for _, col := range rec.Unmapped {
+			if s.stats.Unmapped == nil {
+				s.stats.Unmapped = map[string]int64{}
+			}
+			s.stats.Unmapped[col]++
 		}
 		s.stats.Loaded++
 		s.current = rec.values()

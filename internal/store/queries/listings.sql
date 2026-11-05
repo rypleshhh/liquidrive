@@ -1,13 +1,15 @@
 -- sqlc treats any at-sign word as a named parameter, including inside comments.
 
--- Identity, location and search marks; the latest search observation wins.
+-- Identity, location and search attributes; the latest search observation wins.
 -- Price, mileage and status come from RefreshListingState, so out-of-order
 -- processing never moves the state backwards.
 -- name: UpsertListing :one
 INSERT INTO listing (source_id, external_id, url, brand_slug, model_slug, region_code, city, year,
-                     is_new, location_country_id, status, first_seen_at, last_seen_at)
+                     is_new, location_country_id, transmission, fuel, drive, body, engine_volume_l,
+                     power_hp, seller, status, first_seen_at, last_seen_at)
 VALUES (@source_id, @external_id, @url, @brand_slug, @model_slug, @region_code, @city, @year,
-        @is_new, @location_country_id, 'active', @seen_at, @seen_at)
+        @is_new, @location_country_id, @transmission, @fuel, @drive, @body, @engine_volume_l,
+        @power_hp, @seller, 'active', @seen_at, @seen_at)
 ON CONFLICT (source_id, external_id) DO UPDATE SET
     url           = EXCLUDED.url,
     region_code   = CASE WHEN EXCLUDED.last_seen_at >= listing.last_seen_at THEN EXCLUDED.region_code ELSE listing.region_code END,
@@ -15,6 +17,13 @@ ON CONFLICT (source_id, external_id) DO UPDATE SET
     is_new        = CASE WHEN EXCLUDED.last_seen_at >= listing.last_seen_at THEN EXCLUDED.is_new ELSE listing.is_new END,
     location_country_id = CASE WHEN EXCLUDED.last_seen_at >= listing.last_seen_at
                                THEN EXCLUDED.location_country_id ELSE listing.location_country_id END,
+    transmission = CASE WHEN EXCLUDED.last_seen_at >= listing.last_seen_at THEN EXCLUDED.transmission ELSE listing.transmission END,
+    fuel = CASE WHEN EXCLUDED.last_seen_at >= listing.last_seen_at THEN EXCLUDED.fuel ELSE listing.fuel END,
+    drive = CASE WHEN EXCLUDED.last_seen_at >= listing.last_seen_at THEN EXCLUDED.drive ELSE listing.drive END,
+    body = CASE WHEN EXCLUDED.last_seen_at >= listing.last_seen_at THEN EXCLUDED.body ELSE listing.body END,
+    engine_volume_l = CASE WHEN EXCLUDED.last_seen_at >= listing.last_seen_at THEN EXCLUDED.engine_volume_l ELSE listing.engine_volume_l END,
+    power_hp = CASE WHEN EXCLUDED.last_seen_at >= listing.last_seen_at THEN EXCLUDED.power_hp ELSE listing.power_hp END,
+    seller = CASE WHEN EXCLUDED.last_seen_at >= listing.last_seen_at THEN EXCLUDED.seller ELSE listing.seller END,
     year          = coalesce(EXCLUDED.year, listing.year),
     first_seen_at = least(listing.first_seen_at, EXCLUDED.first_seen_at),
     last_seen_at  = greatest(listing.last_seen_at, EXCLUDED.last_seen_at)
@@ -126,9 +135,11 @@ JOIN raw_snapshot s ON s.id = o.snapshot_id
 WHERE o.listing_id = @listing_id
 ORDER BY o.observed_at, o.kind;
 
--- name: SetListingMarks :exec
+-- name: SetListingSearchAttrs :exec
 UPDATE listing
-SET is_new = @is_new, location_country_id = @location_country_id
+SET is_new = @is_new, location_country_id = @location_country_id,
+    transmission = @transmission, fuel = @fuel, drive = @drive, body = @body,
+    engine_volume_l = @engine_volume_l, power_hp = @power_hp, seller = @seller
 WHERE id = @id;
 
 -- name: UpdateObservationState :exec

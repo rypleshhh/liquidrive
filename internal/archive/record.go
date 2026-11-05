@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/rypleshhh/liquidrive/internal/vehicle"
 )
 
 // Индексы колонок CSV. На них же ссылаются служебные колонки датасета.
@@ -62,7 +64,7 @@ var columns = map[int]column{
 	colViews:          {"Кол-во просмотров", "views"},
 	colHidden:         {"Скрыто", "hidden"},
 	colEngineVolume:   {"Объем двигателя", "engine_volume_l"},
-	colEngineType:     {"Тип двигателя", "engine_type"},
+	colEngineType:     {"Тип двигателя", "fuel"},
 	colPower:          {"Мощность", "power_hp"},
 	colTransmission:   {"Коробка передач", "transmission"},
 	colDrive:          {"Привод", "drive"},
@@ -72,7 +74,7 @@ var columns = map[int]column{
 	colRestyling:      {"Рестайлинг", "restyling"},
 	colColor:          {"Цвет", "color"},
 	colConfigurations: {"Комплектация", "configurations"},
-	colSeller:         {"Владелец", "seller_type"},
+	colSeller:         {"Владелец", "seller"},
 	colSpecialMarks:   {"Особые отметки", "special_marks"},
 	colBodyTypes:      {"Тип кузова", "body_types"},
 	colVIN:            {"VIN", "vin_mask"},
@@ -91,10 +93,10 @@ var columns = map[int]column{
 // Порядок совпадает с Record.values.
 var copyColumns = []string{
 	"row_num", "external_id", "url", "city_slug", "brand_slug", "model_slug", "name",
-	"year", "published_on", "price_rub", "views", "hidden", "engine_volume_l", "engine_type",
+	"year", "published_on", "price_rub", "views", "hidden", "engine_volume_l", "fuel",
 	"power_hp", "transmission", "drive", "mileage_km", "steering", "generation", "restyling",
-	"color", "configurations", "seller_type", "seller_tenure", "special_marks", "body_types",
-	"vin_mask", "inspection", "body_number_mask", "city", "region", "macro_region",
+	"color", "configurations", "seller", "seller_tenure", "special_marks", "body_types", "body",
+	"vin_mask", "inspection", "body_number_mask", "city", "region", "region_code", "macro_region",
 	"owners_count", "imputed", "corrected", "corrected_from", "no_reference_config",
 }
 
@@ -115,31 +117,37 @@ type Record struct {
 	Views             *int32
 	Hidden            *bool
 	EngineVolumeL     *float64
-	EngineType        *string
+	Fuel              *string // значение словаря vehicle
 	PowerHP           *float64
-	Transmission      *string
-	Drive             *string
+	Transmission      *string // значение словаря vehicle
+	Drive             *string // значение словаря vehicle
 	MileageKm         *int32
 	Steering          *string
 	Generation        *int16
 	Restyling         *int16
 	Color             *string
 	Configurations    []string
-	SellerType        *string
+	Seller            *string // значение словаря vehicle
 	SellerTenure      *string
 	SpecialMarks      *string
-	BodyTypes         []string
+	BodyTypes         []string // подписи архива как есть
+	Body              *string  // значение словаря vehicle; NULL, если подписи указывают на разные кузова
 	VINMask           *string
 	Inspection        *string
 	BodyNumberMask    *string
 	City              string
 	Region            string
+	RegionCode        *int16 // код региона Drom; NULL — за пределами России
 	MacroRegion       string
 	OwnersCount       *int16
 	Imputed           []string
 	Corrected         []string
 	CorrectedFrom     map[string]string
 	NoReferenceConfig bool
+
+	// Unmapped — колонки с подписью, которой нет в словаре vehicle. Значение в них NULL,
+	// строка всё равно загружается; итог считается в Stats.Unmapped.
+	Unmapped []string
 }
 
 var keptColumns = func() (kept [columnCount]bool) {
@@ -229,9 +237,9 @@ func parseRecord(fields []string) (Record, error) {
 		return r, wrap(colOwners, err)
 	}
 
-	r.EngineType = optText(fields[colEngineType])
-	r.Transmission = optText(fields[colTransmission])
-	r.Drive = optText(fields[colDrive])
+	r.Fuel = normalize(&r, colEngineType, fields[colEngineType], vehicle.ParseFuel)
+	r.Transmission = normalize(&r, colTransmission, fields[colTransmission], vehicle.ParseTransmission)
+	r.Drive = normalize(&r, colDrive, fields[colDrive], vehicle.ParseDrive)
 	r.Steering = optText(fields[colSteering])
 	r.Color = optText(fields[colColor])
 	r.SpecialMarks = optText(fields[colSpecialMarks])
@@ -240,7 +248,22 @@ func parseRecord(fields []string) (Record, error) {
 	r.BodyNumberMask = optText(fields[colBodyNumber])
 	r.Configurations = splitAlternatives(fields[colConfigurations])
 	r.BodyTypes = splitAlternatives(fields[colBodyTypes])
-	r.SellerType, r.SellerTenure = splitSeller(fields[colSeller])
+	if body, ok := vehicle.ParseBodies(r.BodyTypes); !ok {
+		r.Unmapped = append(r.Unmapped, columns[colBodyTypes].field)
+	} else if body != "" {
+		r.Body = ptrTo(string(body))
+	}
+	sellerType, tenure := splitSeller(fields[colSeller])
+	r.SellerTenure = tenure
+	if sellerType != nil {
+		r.Seller = normalize(&r, colSeller, *sellerType, vehicle.ParseSeller)
+	}
+	switch code, abroad, ok := vehicle.RegionByName(r.Region); {
+	case !ok:
+		r.Unmapped = append(r.Unmapped, columns[colRegion].field)
+	case !abroad:
+		r.RegionCode = &code
+	}
 
 	if r.Imputed, _, err = parseColumnList(fields[colImputedCols]); err != nil {
 		return r, wrap(colImputedCols, err)
@@ -260,14 +283,33 @@ func (r Record) correctionsUnmapped() bool {
 func (r Record) values() []any {
 	return []any{
 		r.RowNum, r.ExternalID, r.URL, r.CitySlug, r.BrandSlug, r.ModelSlug, r.Name,
-		r.Year, r.PublishedOn, r.PriceRub, r.Views, r.Hidden, r.EngineVolumeL, r.EngineType,
+		r.Year, r.PublishedOn, r.PriceRub, r.Views, r.Hidden, r.EngineVolumeL, r.Fuel,
 		r.PowerHP, r.Transmission, r.Drive, r.MileageKm, r.Steering, r.Generation, r.Restyling,
-		r.Color, nilIfEmpty(r.Configurations), r.SellerType, r.SellerTenure, r.SpecialMarks,
-		nilIfEmpty(r.BodyTypes), r.VINMask, r.Inspection, r.BodyNumberMask, r.City, r.Region,
-		r.MacroRegion, r.OwnersCount, nilIfEmpty(r.Imputed), nilIfEmpty(r.Corrected),
+		r.Color, nilIfEmpty(r.Configurations), r.Seller, r.SellerTenure, r.SpecialMarks,
+		nilIfEmpty(r.BodyTypes), r.Body, r.VINMask, r.Inspection, r.BodyNumberMask, r.City, r.Region,
+		r.RegionCode, r.MacroRegion, r.OwnersCount, nilIfEmpty(r.Imputed), nilIfEmpty(r.Corrected),
 		nilIfEmptyMap(r.CorrectedFrom), r.NoReferenceConfig,
 	}
 }
+
+// normalize переводит подпись архива в значение словаря vehicle. Незнакомая подпись строку
+// не отклоняет: значение становится NULL, колонка попадает в r.Unmapped.
+func normalize[T ~string](r *Record, col int, s string, parse func(string) (T, bool)) *string {
+	if s == "" {
+		return nil
+	}
+	v, ok := parse(s)
+	if !ok {
+		r.Unmapped = append(r.Unmapped, columns[col].field)
+		return nil
+	}
+	if v == "" {
+		return nil // подпись известна, но признака не несёт
+	}
+	return ptrTo(string(v))
+}
+
+func ptrTo[T any](v T) *T { return &v }
 
 // parseURL: https://auto.drom.ru/{город}/{марка}/{модель}/{id}.html
 func parseURL(u string) (city, model string, id int64, err error) {

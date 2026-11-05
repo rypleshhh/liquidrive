@@ -58,14 +58,14 @@ func reprocessListing(ctx context.Context, q *store.Queries, id pgtype.UUID) (ob
 	}
 	var prev *state
 	var prevDesc *string
-	var lastMarks *marks // признаки берутся из последнего наблюдения в выдаче, как при сборе
+	var lastAttrs *searchAttrs // признаки берутся из последнего наблюдения в выдаче, как при сборе
 	for _, r := range rows {
 		obs, err := observationFromSnapshot(r.Kind, r.Payload)
 		if err != nil {
 			return 0, 0, fmt.Errorf("observation at %s: %w", r.ObservedAt, err)
 		}
-		if obs.marks != nil {
-			lastMarks = obs.marks
+		if obs.attrs != nil {
+			lastAttrs = obs.attrs
 		}
 		cur := obs.state
 		err = q.UpdateObservationState(ctx, store.UpdateObservationStateParams{
@@ -92,12 +92,14 @@ func reprocessListing(ctx context.Context, q *store.Queries, id pgtype.UUID) (ob
 		prev = &cur
 		observations++
 	}
-	if lastMarks != nil {
-		err := q.SetListingMarks(ctx, store.SetListingMarksParams{
-			ID: id, IsNew: lastMarks.New, LocationCountryID: lastMarks.CountryID,
+	if a := lastAttrs; a != nil {
+		err := q.SetListingSearchAttrs(ctx, store.SetListingSearchAttrsParams{
+			ID: id, IsNew: a.New, LocationCountryID: a.CountryID,
+			Transmission: a.Transmission, Fuel: a.Fuel, Drive: a.Drive, Body: a.Body,
+			EngineVolumeL: a.EngineVolume, PowerHp: a.PowerHP, Seller: &a.Seller,
 		})
 		if err != nil {
-			return 0, 0, fmt.Errorf("set marks: %w", err)
+			return 0, 0, fmt.Errorf("set search attributes: %w", err)
 		}
 	}
 	if err := q.RefreshListingState(ctx, id); err != nil {

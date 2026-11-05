@@ -324,20 +324,40 @@ func (q *Queries) SetListingCard(ctx context.Context, arg SetListingCardParams) 
 	return err
 }
 
-const setListingMarks = `-- name: SetListingMarks :exec
+const setListingSearchAttrs = `-- name: SetListingSearchAttrs :exec
 UPDATE listing
-SET is_new = $1, location_country_id = $2
-WHERE id = $3
+SET is_new = $1, location_country_id = $2,
+    transmission = $3, fuel = $4, drive = $5, body = $6,
+    engine_volume_l = $7, power_hp = $8, seller = $9
+WHERE id = $10
 `
 
-type SetListingMarksParams struct {
+type SetListingSearchAttrsParams struct {
 	IsNew             bool
 	LocationCountryID *int16
+	Transmission      *string
+	Fuel              *string
+	Drive             *string
+	Body              *string
+	EngineVolumeL     *float64
+	PowerHp           *int16
+	Seller            *string
 	ID                pgtype.UUID
 }
 
-func (q *Queries) SetListingMarks(ctx context.Context, arg SetListingMarksParams) error {
-	_, err := q.db.Exec(ctx, setListingMarks, arg.IsNew, arg.LocationCountryID, arg.ID)
+func (q *Queries) SetListingSearchAttrs(ctx context.Context, arg SetListingSearchAttrsParams) error {
+	_, err := q.db.Exec(ctx, setListingSearchAttrs,
+		arg.IsNew,
+		arg.LocationCountryID,
+		arg.Transmission,
+		arg.Fuel,
+		arg.Drive,
+		arg.Body,
+		arg.EngineVolumeL,
+		arg.PowerHp,
+		arg.Seller,
+		arg.ID,
+	)
 	return err
 }
 
@@ -386,9 +406,11 @@ func (q *Queries) UpdateObservationState(ctx context.Context, arg UpdateObservat
 const upsertListing = `-- name: UpsertListing :one
 
 INSERT INTO listing (source_id, external_id, url, brand_slug, model_slug, region_code, city, year,
-                     is_new, location_country_id, status, first_seen_at, last_seen_at)
+                     is_new, location_country_id, transmission, fuel, drive, body, engine_volume_l,
+                     power_hp, seller, status, first_seen_at, last_seen_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
-        $9, $10, 'active', $11, $11)
+        $9, $10, $11, $12, $13, $14, $15,
+        $16, $17, 'active', $18, $18)
 ON CONFLICT (source_id, external_id) DO UPDATE SET
     url           = EXCLUDED.url,
     region_code   = CASE WHEN EXCLUDED.last_seen_at >= listing.last_seen_at THEN EXCLUDED.region_code ELSE listing.region_code END,
@@ -396,6 +418,13 @@ ON CONFLICT (source_id, external_id) DO UPDATE SET
     is_new        = CASE WHEN EXCLUDED.last_seen_at >= listing.last_seen_at THEN EXCLUDED.is_new ELSE listing.is_new END,
     location_country_id = CASE WHEN EXCLUDED.last_seen_at >= listing.last_seen_at
                                THEN EXCLUDED.location_country_id ELSE listing.location_country_id END,
+    transmission = CASE WHEN EXCLUDED.last_seen_at >= listing.last_seen_at THEN EXCLUDED.transmission ELSE listing.transmission END,
+    fuel = CASE WHEN EXCLUDED.last_seen_at >= listing.last_seen_at THEN EXCLUDED.fuel ELSE listing.fuel END,
+    drive = CASE WHEN EXCLUDED.last_seen_at >= listing.last_seen_at THEN EXCLUDED.drive ELSE listing.drive END,
+    body = CASE WHEN EXCLUDED.last_seen_at >= listing.last_seen_at THEN EXCLUDED.body ELSE listing.body END,
+    engine_volume_l = CASE WHEN EXCLUDED.last_seen_at >= listing.last_seen_at THEN EXCLUDED.engine_volume_l ELSE listing.engine_volume_l END,
+    power_hp = CASE WHEN EXCLUDED.last_seen_at >= listing.last_seen_at THEN EXCLUDED.power_hp ELSE listing.power_hp END,
+    seller = CASE WHEN EXCLUDED.last_seen_at >= listing.last_seen_at THEN EXCLUDED.seller ELSE listing.seller END,
     year          = coalesce(EXCLUDED.year, listing.year),
     first_seen_at = least(listing.first_seen_at, EXCLUDED.first_seen_at),
     last_seen_at  = greatest(listing.last_seen_at, EXCLUDED.last_seen_at)
@@ -413,6 +442,13 @@ type UpsertListingParams struct {
 	Year              *int16
 	IsNew             bool
 	LocationCountryID *int16
+	Transmission      *string
+	Fuel              *string
+	Drive             *string
+	Body              *string
+	EngineVolumeL     *float64
+	PowerHp           *int16
+	Seller            *string
 	SeenAt            time.Time
 }
 
@@ -422,7 +458,7 @@ type UpsertListingRow struct {
 }
 
 // sqlc treats any at-sign word as a named parameter, including inside comments.
-// Identity, location and search marks; the latest search observation wins.
+// Identity, location and search attributes; the latest search observation wins.
 // Price, mileage and status come from RefreshListingState, so out-of-order
 // processing never moves the state backwards.
 func (q *Queries) UpsertListing(ctx context.Context, arg UpsertListingParams) (UpsertListingRow, error) {
@@ -437,6 +473,13 @@ func (q *Queries) UpsertListing(ctx context.Context, arg UpsertListingParams) (U
 		arg.Year,
 		arg.IsNew,
 		arg.LocationCountryID,
+		arg.Transmission,
+		arg.Fuel,
+		arg.Drive,
+		arg.Body,
+		arg.EngineVolumeL,
+		arg.PowerHp,
+		arg.Seller,
 		arg.SeenAt,
 	)
 	var i UpsertListingRow
