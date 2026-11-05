@@ -79,8 +79,8 @@ type healthCheckWorker struct {
 	deps
 	startedAt time.Time
 
-	mu          sync.Mutex
-	lastAlertAt time.Time
+	mu      sync.Mutex
+	alerted map[string]time.Time // когда последний раз сообщали о сегменте
 }
 
 // Повторять предупреждение не чаще раза в 6 часов, пока проблема не ушла.
@@ -97,15 +97,14 @@ func (w *healthCheckWorker) Work(ctx context.Context, _ *river.Job[HealthCheckAr
 	}
 	now := time.Now()
 	stale := staleSegments(w.cfg.Segments, last, w.startedAt, now, w.cfg.StaleAfter)
-	if len(stale) == 0 {
-		return nil
-	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if now.Sub(w.lastAlertAt) < alertRepeat {
+	if w.alerted == nil {
+		w.alerted = make(map[string]time.Time)
+	}
+	if !alertDue(w.alerted, stale, now) {
 		return nil
 	}
-	w.lastAlertAt = now
 	lines := []string{"Нет успешного прохода по выдаче:"}
 	for _, s := range stale {
 		when := "ни одного с момента запуска"
@@ -115,6 +114,34 @@ func (w *healthCheckWorker) Work(ctx context.Context, _ *river.Job[HealthCheckAr
 		lines = append(lines, s.path+" — "+when)
 	}
 	return w.notify.Notify(ctx, strings.Join(lines, "\n"))
+}
+
+// alertDue решает, пора ли предупреждать, и отмечает сегменты, о которых сообщено. Частота
+// ограничена для каждого сегмента отдельно: сломавшийся следом сегмент не ждёт 6 часов
+// из-за чужого предупреждения. Восстановившийся сегмент забывается, и новая поломка
+// сообщается сразу. В сообщении — все сегменты без прохода.
+func alertDue(alerted map[string]time.Time, stale []staleSegment, now time.Time) bool {
+	isStale := make(map[string]bool, len(stale))
+	for _, s := range stale {
+		isStale[s.path] = true
+	}
+	for path := range alerted {
+		if !isStale[path] {
+			delete(alerted, path)
+		}
+	}
+	due := false
+	for _, s := range stale {
+		if at, ok := alerted[s.path]; !ok || now.Sub(at) >= alertRepeat {
+			due = true
+		}
+	}
+	if due {
+		for _, s := range stale {
+			alerted[s.path] = now
+		}
+	}
+	return due
 }
 
 type staleSegment struct {

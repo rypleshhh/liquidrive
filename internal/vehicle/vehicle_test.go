@@ -65,6 +65,7 @@ func TestParseBodies(t *testing.T) {
 		{[]string{"хэтчбек 3 дв.", "хэтчбек 5 дв."}, Hatchback, true},
 		{[]string{"седан", "универсал"}, "", true},
 		{[]string{"седан", "кабриолет"}, "", false},
+		{[]string{"седан", "универсал", "кабриолет"}, "", false}, // от порядка не зависит
 	}
 	for _, tt := range tests {
 		if got, ok := ParseBodies(tt.in); got != tt.want || ok != tt.ok {

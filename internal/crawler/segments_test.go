@@ -31,9 +31,35 @@ func TestParseSegments(t *testing.T) {
 		"lada/vesta@0",
 		"lada/vesta@40000",
 		"lada/vesta@31;lada/vesta@77",
+		"toyota/camry@77,50,77",
 	} {
 		if _, err := ParseSegments(bad); err == nil {
 			t.Errorf("ParseSegments(%q): want error", bad)
+		}
+	}
+}
+
+func TestAlertDue(t *testing.T) {
+	t0 := time.Date(2026, 11, 5, 10, 0, 0, 0, time.UTC)
+	vesta := []staleSegment{{path: "lada/vesta"}}
+	both := []staleSegment{{path: "lada/vesta"}, {path: "toyota/camry"}}
+	alerted := map[string]time.Time{}
+	steps := []struct {
+		at    time.Time
+		stale []staleSegment
+		want  bool
+	}{
+		{t0, vesta, true},                     // первая поломка
+		{t0.Add(time.Hour), vesta, false},     // повтор раньше 6 часов
+		{t0.Add(2 * time.Hour), both, true},   // сломался ещё сегмент — сообщаем сразу
+		{t0.Add(3 * time.Hour), both, false},  // оба уже сообщены
+		{t0.Add(4 * time.Hour), nil, false},   // всё восстановилось
+		{t0.Add(5 * time.Hour), vesta, true},  // новая поломка не ждёт старого ограничения
+		{t0.Add(11 * time.Hour), vesta, true}, // прошло 6 часов
+	}
+	for i, s := range steps {
+		if got := alertDue(alerted, s.stale, s.at); got != s.want {
+			t.Errorf("step %d: alertDue = %v, want %v", i, got, s.want)
 		}
 	}
 }
