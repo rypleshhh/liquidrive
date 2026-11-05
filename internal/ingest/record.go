@@ -45,16 +45,17 @@ func RecordSearchItem(ctx context.Context, tx pgx.Tx, region int16, item drom.Se
 	if item.Location != "" {
 		city = &item.Location
 	}
-	row, err := q.UpsertListing(ctx, store.UpsertListingParams{
-		SourceID: sourceDrom, ExternalID: item.ID, Url: item.URL, BrandSlug: u.Brand, ModelSlug: u.Model,
-		RegionCode: region, City: city, Year: year, SeenAt: at,
-	})
-	if err != nil {
-		return Outcome{}, fmt.Errorf("upsert listing %d: %w", item.ID, err)
-	}
 	obs, err := searchObservation(item)
 	if err != nil {
 		return Outcome{}, err
+	}
+	row, err := q.UpsertListing(ctx, store.UpsertListingParams{
+		SourceID: sourceDrom, ExternalID: item.ID, Url: item.URL, BrandSlug: u.Brand, ModelSlug: u.Model,
+		RegionCode: region, City: city, Year: year, IsNew: obs.marks.New, LocationCountryID: obs.marks.CountryID,
+		SeenAt: at,
+	})
+	if err != nil {
+		return Outcome{}, fmt.Errorf("upsert listing %d: %w", item.ID, err)
 	}
 	out := Outcome{ListingID: row.ID, New: row.Inserted}
 	out.Recorded, out.Changed, err = record(ctx, q, row.ID, obs, at)

@@ -45,11 +45,24 @@ func TestParseSearch(t *testing.T) {
 		t.Error("raw item is not valid JSON")
 	}
 	seen := map[int64]bool{}
+	newCars := 0
 	for _, it := range page.Items {
 		if seen[it.ID] {
 			t.Errorf("duplicate id %d", it.ID)
 		}
 		seen[it.ID] = true
+		if it.New {
+			newCars++
+			if it.MileageKm != nil {
+				t.Errorf("new car %d has mileage %d", it.ID, *it.MileageKm)
+			}
+		}
+		if it.CountryID != nil {
+			t.Errorf("item %d: CountryID = %d, want nil", it.ID, *it.CountryID)
+		}
+	}
+	if newCars != 3 {
+		t.Errorf("new cars = %d, want 3", newCars)
 	}
 }
 
@@ -246,5 +259,29 @@ func TestParseMileage(t *testing.T) {
 				t.Errorf("parseMileage(%q) = %d, %v", tt.in, got, ok)
 			}
 		})
+	}
+}
+
+func TestParseSearchItemMarks(t *testing.T) {
+	item := func(marks string) SearchItem {
+		t.Helper()
+		raw := `{"bullId": 1, "url": "https://auto.drom.ru/moscow/lada/vesta/1.html", "title": "Лада Веста, 2026",
+			"price": 1900000, "marks": ` + marks + `}`
+		it, err := ParseSearchItem(json.RawMessage(raw))
+		if err != nil {
+			t.Fatalf("ParseSearchItem(%s): %v", marks, err)
+		}
+		return it
+	}
+
+	if it := item(`[]`); it.New || it.CountryID != nil {
+		t.Errorf("no marks: New = %v, CountryID = %v", it.New, it.CountryID)
+	}
+	if it := item(`[{"type": 2}]`); !it.New || it.CountryID != nil {
+		t.Errorf("new car: New = %v, CountryID = %v", it.New, it.CountryID)
+	}
+	it := item(`[{"type": 14}, {"type": 13, "locationCountryId": 31, "locationCountryIn": "Белоруссии"}]`)
+	if it.New || it.CountryID == nil || *it.CountryID != 31 {
+		t.Errorf("abroad: New = %v, CountryID = %v, want 31", it.New, it.CountryID)
 	}
 }

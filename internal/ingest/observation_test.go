@@ -2,6 +2,7 @@ package ingest
 
 import (
 	"bytes"
+	"encoding/hex"
 	"reflect"
 	"testing"
 
@@ -112,6 +113,25 @@ func TestSearchObservationHash(t *testing.T) {
 	base, err := searchObservation(item)
 	if err != nil {
 		t.Fatalf("searchObservation: %v", err)
+	}
+	// Хэш уже сохранённых снимков: при смене формата каждое объявление получит второй снимок.
+	if got := hex.EncodeToString(base.hash); got != "c6018c80b8aaff04e33c56829feea0181b63c17164531597724790262144b9cc" {
+		t.Errorf("hash of an unmarked item changed: %s", got)
+	}
+
+	for name, f := range map[string]func(*drom.SearchItem){
+		"new":    func(i *drom.SearchItem) { i.New = true },
+		"abroad": func(i *drom.SearchItem) { i.CountryID = ptr(31) },
+	} {
+		marked := item
+		f(&marked)
+		got, _ := searchObservation(marked)
+		if bytes.Equal(got.hash, base.hash) {
+			t.Errorf("%s: hash did not change with marks", name)
+		}
+		if got.marks.New != marked.New || (got.marks.CountryID == nil) != (marked.CountryID == nil) {
+			t.Errorf("%s: marks = %+v", name, *got.marks)
+		}
 	}
 
 	sameData := item

@@ -324,6 +324,23 @@ func (q *Queries) SetListingCard(ctx context.Context, arg SetListingCardParams) 
 	return err
 }
 
+const setListingMarks = `-- name: SetListingMarks :exec
+UPDATE listing
+SET is_new = $1, location_country_id = $2
+WHERE id = $3
+`
+
+type SetListingMarksParams struct {
+	IsNew             bool
+	LocationCountryID *int16
+	ID                pgtype.UUID
+}
+
+func (q *Queries) SetListingMarks(ctx context.Context, arg SetListingMarksParams) error {
+	_, err := q.db.Exec(ctx, setListingMarks, arg.IsNew, arg.LocationCountryID, arg.ID)
+	return err
+}
+
 const setRepostCandidate = `-- name: SetRepostCandidate :exec
 UPDATE listing SET repost_candidate_of = $1
 WHERE id = $2 AND repost_candidate_of IS NULL
@@ -369,13 +386,16 @@ func (q *Queries) UpdateObservationState(ctx context.Context, arg UpdateObservat
 const upsertListing = `-- name: UpsertListing :one
 
 INSERT INTO listing (source_id, external_id, url, brand_slug, model_slug, region_code, city, year,
-                     status, first_seen_at, last_seen_at)
+                     is_new, location_country_id, status, first_seen_at, last_seen_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
-        'active', $9, $9)
+        $9, $10, 'active', $11, $11)
 ON CONFLICT (source_id, external_id) DO UPDATE SET
     url           = EXCLUDED.url,
     region_code   = CASE WHEN EXCLUDED.last_seen_at >= listing.last_seen_at THEN EXCLUDED.region_code ELSE listing.region_code END,
     city          = CASE WHEN EXCLUDED.last_seen_at >= listing.last_seen_at THEN EXCLUDED.city ELSE listing.city END,
+    is_new        = CASE WHEN EXCLUDED.last_seen_at >= listing.last_seen_at THEN EXCLUDED.is_new ELSE listing.is_new END,
+    location_country_id = CASE WHEN EXCLUDED.last_seen_at >= listing.last_seen_at
+                               THEN EXCLUDED.location_country_id ELSE listing.location_country_id END,
     year          = coalesce(EXCLUDED.year, listing.year),
     first_seen_at = least(listing.first_seen_at, EXCLUDED.first_seen_at),
     last_seen_at  = greatest(listing.last_seen_at, EXCLUDED.last_seen_at)
@@ -383,15 +403,17 @@ RETURNING id, (xmax = 0)::bool AS inserted
 `
 
 type UpsertListingParams struct {
-	SourceID   int16
-	ExternalID int64
-	Url        string
-	BrandSlug  string
-	ModelSlug  string
-	RegionCode int16
-	City       *string
-	Year       *int16
-	SeenAt     time.Time
+	SourceID          int16
+	ExternalID        int64
+	Url               string
+	BrandSlug         string
+	ModelSlug         string
+	RegionCode        int16
+	City              *string
+	Year              *int16
+	IsNew             bool
+	LocationCountryID *int16
+	SeenAt            time.Time
 }
 
 type UpsertListingRow struct {
@@ -400,8 +422,9 @@ type UpsertListingRow struct {
 }
 
 // sqlc treats any at-sign word as a named parameter, including inside comments.
-// Identity and location only. Price, mileage and status come from RefreshListingState,
-// so out-of-order processing never moves the state backwards.
+// Identity, location and search marks; the latest search observation wins.
+// Price, mileage and status come from RefreshListingState, so out-of-order
+// processing never moves the state backwards.
 func (q *Queries) UpsertListing(ctx context.Context, arg UpsertListingParams) (UpsertListingRow, error) {
 	row := q.db.QueryRow(ctx, upsertListing,
 		arg.SourceID,
@@ -412,6 +435,8 @@ func (q *Queries) UpsertListing(ctx context.Context, arg UpsertListingParams) (U
 		arg.RegionCode,
 		arg.City,
 		arg.Year,
+		arg.IsNew,
+		arg.LocationCountryID,
 		arg.SeenAt,
 	)
 	var i UpsertListingRow

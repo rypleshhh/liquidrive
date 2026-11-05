@@ -1,16 +1,20 @@
 -- sqlc treats any at-sign word as a named parameter, including inside comments.
 
--- Identity and location only. Price, mileage and status come from RefreshListingState,
--- so out-of-order processing never moves the state backwards.
+-- Identity, location and search marks; the latest search observation wins.
+-- Price, mileage and status come from RefreshListingState, so out-of-order
+-- processing never moves the state backwards.
 -- name: UpsertListing :one
 INSERT INTO listing (source_id, external_id, url, brand_slug, model_slug, region_code, city, year,
-                     status, first_seen_at, last_seen_at)
+                     is_new, location_country_id, status, first_seen_at, last_seen_at)
 VALUES (@source_id, @external_id, @url, @brand_slug, @model_slug, @region_code, @city, @year,
-        'active', @seen_at, @seen_at)
+        @is_new, @location_country_id, 'active', @seen_at, @seen_at)
 ON CONFLICT (source_id, external_id) DO UPDATE SET
     url           = EXCLUDED.url,
     region_code   = CASE WHEN EXCLUDED.last_seen_at >= listing.last_seen_at THEN EXCLUDED.region_code ELSE listing.region_code END,
     city          = CASE WHEN EXCLUDED.last_seen_at >= listing.last_seen_at THEN EXCLUDED.city ELSE listing.city END,
+    is_new        = CASE WHEN EXCLUDED.last_seen_at >= listing.last_seen_at THEN EXCLUDED.is_new ELSE listing.is_new END,
+    location_country_id = CASE WHEN EXCLUDED.last_seen_at >= listing.last_seen_at
+                               THEN EXCLUDED.location_country_id ELSE listing.location_country_id END,
     year          = coalesce(EXCLUDED.year, listing.year),
     first_seen_at = least(listing.first_seen_at, EXCLUDED.first_seen_at),
     last_seen_at  = greatest(listing.last_seen_at, EXCLUDED.last_seen_at)
@@ -121,6 +125,11 @@ FROM listing_observation o
 JOIN raw_snapshot s ON s.id = o.snapshot_id
 WHERE o.listing_id = @listing_id
 ORDER BY o.observed_at, o.kind;
+
+-- name: SetListingMarks :exec
+UPDATE listing
+SET is_new = @is_new, location_country_id = @location_country_id
+WHERE id = @id;
 
 -- name: UpdateObservationState :exec
 UPDATE listing_observation

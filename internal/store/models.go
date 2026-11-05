@@ -136,6 +136,8 @@ type Listing struct {
 	PublishedOn       *time.Time
 	CardFetchedAt     *time.Time
 	RepostCandidateOf pgtype.UUID
+	IsNew             bool
+	LocationCountryID *int16
 }
 
 type ListingEvent struct {

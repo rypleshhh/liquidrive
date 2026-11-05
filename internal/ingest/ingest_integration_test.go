@@ -112,6 +112,8 @@ func TestReprocessRebuildsSameState(t *testing.T) {
 	recordPage(t, pool, searchFixture(t), t0)
 	next := searchFixture(t)
 	next.Items[0] = mutate(t, next.Items[0], withPrice(next.Items[0].PriceRub-50000))
+	next.Items[1] = mutate(t, next.Items[1], withMarks(map[string]any{"type": 2}))
+	next.Items[2] = mutate(t, next.Items[2], withMarks(map[string]any{"type": 13, "locationCountryId": 31}))
 	for i := 3; i < len(next.Items); i++ {
 		if m := next.Items[i].MileageKm; m != nil {
 			next.Items[i] = mutate(t, next.Items[i], withMileage(*m+1500))
@@ -124,10 +126,19 @@ func TestReprocessRebuildsSameState(t *testing.T) {
 		return err
 	})
 	before := dumpState(t, pool)
+	// в фикстуре три новые машины, тест помечает ещё одну и одну за границей
+	var newCars, abroad int
+	err := pool.QueryRow(context.Background(),
+		`SELECT count(*) FILTER (WHERE is_new), count(*) FILTER (WHERE location_country_id = 31) FROM listing`,
+	).Scan(&newCars, &abroad)
+	if err != nil || newCars != 4 || abroad != 1 {
+		t.Fatalf("new = %d, abroad = %d, err %v; want 4, 1", newCars, abroad, err)
+	}
 
 	exec(t, pool, "DELETE FROM listing_event")
 	exec(t, pool, "UPDATE listing_observation SET status = 'active', price_rub = NULL, mileage_km = NULL")
-	exec(t, pool, "UPDATE listing SET status = 'active', price_rub = NULL, mileage_km = NULL")
+	exec(t, pool, `UPDATE listing SET status = 'active', price_rub = NULL, mileage_km = NULL,
+		is_new = false, location_country_id = NULL`)
 
 	stats, err := Reprocess(context.Background(), pool, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
@@ -205,6 +216,16 @@ func withPrice(price int64) func(map[string]any) {
 	return func(m map[string]any) { m["price"] = price }
 }
 
+func withMarks(marks ...map[string]any) func(map[string]any) {
+	return func(m map[string]any) {
+		list := make([]any, len(marks))
+		for i, mark := range marks {
+			list[i] = mark
+		}
+		m["marks"] = list
+	}
+}
+
 func withMileage(km int) func(map[string]any) {
 	return func(m map[string]any) {
 		for _, a := range m["attributes"].([]any) {
@@ -240,7 +261,8 @@ func dumpState(t *testing.T, pool *pgxpool.Pool) string {
 		 FROM listing_event e JOIN listing l ON l.id = e.listing_id ORDER BY 1, 2, 3`,
 		`SELECT l.external_id, o.observed_at, o.kind, o.status, coalesce(o.price_rub, -1), coalesce(o.mileage_km, -1)
 		 FROM listing_observation o JOIN listing l ON l.id = o.listing_id ORDER BY 1, 2, 3`,
-		`SELECT external_id, status, coalesce(price_rub, -1), coalesce(mileage_km, -1), '' FROM listing ORDER BY 1`,
+		`SELECT external_id, status, coalesce(price_rub, -1), coalesce(mileage_km, -1), is_new,
+		        coalesce(location_country_id, -1) FROM listing ORDER BY 1`,
 	} {
 		rows, err := pool.Query(context.Background(), q)
 		if err != nil {

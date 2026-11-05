@@ -39,6 +39,13 @@ type observation struct {
 	payload []byte
 	hash    []byte
 	state   state
+	marks   *marks // только у выдачи
+}
+
+// marks — признаки объявления из меток выдачи, хранятся в listing.
+type marks struct {
+	New       bool
+	CountryID *int16
 }
 
 // searchObservation: hash считается по полям, которые несут смысл. Порядок фото,
@@ -53,7 +60,11 @@ func searchObservation(item drom.SearchItem) (observation, error) {
 		Subtitle   string
 		Location   string
 		Attributes []string
-	}{item.PriceRub, item.MileageKm, item.Sold, item.Dealer, item.Title, item.Subtitle, item.Location, item.Attributes}
+		// omitempty: у объявлений без меток hash остался прежним, иначе каждое получило бы второй снимок
+		New       bool `json:",omitempty"`
+		CountryID *int `json:",omitempty"`
+	}{item.PriceRub, item.MileageKm, item.Sold, item.Dealer, item.Title, item.Subtitle, item.Location, item.Attributes,
+		item.New, item.CountryID}
 	hash, err := hashOf(normalized)
 	if err != nil {
 		return observation{}, err
@@ -62,7 +73,8 @@ func searchObservation(item drom.SearchItem) (observation, error) {
 	if item.Sold {
 		st.Status = statusSold
 	}
-	return observation{kind: kindSearch, payload: item.Raw, hash: hash, state: st}, nil
+	m := &marks{New: item.New, CountryID: toInt16(item.CountryID)}
+	return observation{kind: kindSearch, payload: item.Raw, hash: hash, state: st, marks: m}, nil
 }
 
 // cardObservation: просмотры растут при каждом заходе и в hash не входят.

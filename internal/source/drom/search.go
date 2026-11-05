@@ -34,8 +34,16 @@ type SearchItem struct {
 	Sold       bool
 	Dealer     bool
 	Location   string
+	New        bool            // метка «новая машина у дилера»
+	CountryID  *int            // машина за границей: код страны Drom, 31 — Беларусь; nil — в России
 	Raw        json.RawMessage // исходный объект Drom, идёт в raw_snapshot
 }
+
+// Метки объявления в выдаче (marks[].type). Разобраны только нужные: 4, 7 и 14 пока не используются.
+const (
+	markNew    = 2  // новая машина у официального дилера
+	markAbroad = 13 // машина за границей, страна в locationCountryId; город в выдаче — город размещения объявления
+)
 
 type searchState struct {
 	BullList struct {
@@ -66,6 +74,10 @@ type bull struct {
 		Type    string          `json:"type"`
 		Payload json.RawMessage `json:"payload"`
 	} `json:"attributes"`
+	Marks []struct {
+		Type      int  `json:"type"`
+		CountryID *int `json:"locationCountryId"`
+	} `json:"marks"`
 }
 
 var (
@@ -131,6 +143,14 @@ func ParseSearchItem(raw json.RawMessage) (SearchItem, error) {
 	}
 	if m := titleYearRe.FindStringSubmatch(b.Title); m != nil {
 		item.Year, _ = strconv.Atoi(m[1])
+	}
+	for _, mark := range b.Marks {
+		switch mark.Type {
+		case markNew:
+			item.New = true
+		case markAbroad:
+			item.CountryID = mark.CountryID
+		}
 	}
 	for _, a := range b.Attributes {
 		var text string
