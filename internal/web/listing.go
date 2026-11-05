@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
@@ -34,7 +35,8 @@ func (s *server) listing(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := store.New(s.db)
-	ctx := r.Context()
+	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
+	defer cancel()
 	d := listingData{assets: s.assets}
 	d.l, err = q.ListingPage(ctx, store.ListingPageParams{SourceID: sourceDrom, ExternalID: id})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -46,7 +48,7 @@ func (s *server) listing(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Не удалось загрузить объявление", http.StatusInternalServerError)
 		return
 	}
-	if err := s.loadListingHistory(r, q, &d); err != nil {
+	if err := s.loadListingHistory(ctx, q, &d); err != nil {
 		s.log.Error("listing history", "id", id, "err", err)
 		http.Error(w, "Не удалось загрузить историю объявления", http.StatusInternalServerError)
 		return
@@ -55,8 +57,7 @@ func (s *server) listing(w http.ResponseWriter, r *http.Request) {
 	s.render(w, r, listingPage(d))
 }
 
-func (s *server) loadListingHistory(r *http.Request, q *store.Queries, d *listingData) error {
-	ctx := r.Context()
+func (s *server) loadListingHistory(ctx context.Context, q *store.Queries, d *listingData) error {
 	var err error
 	if d.states, err = q.ListingStates(ctx, d.l.ID); err != nil {
 		return err

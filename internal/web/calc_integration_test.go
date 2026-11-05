@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -69,7 +70,7 @@ func TestCalculationHTTP(t *testing.T) {
 		}
 		return body
 	}
-	const nb = " "
+	const nb = "\u00a0"
 
 	// Explorer предлагает создать расчёт из выборки
 	if _, _, body := do(http.MethodGet, "/explorer?src=archive&model=toyota/camry", nil); !strings.Contains(body, `action="/calc"`) {
@@ -94,9 +95,9 @@ func TestCalculationHTTP(t *testing.T) {
 	}
 	post("/calc/1/exclude", url.Values{"key": {"5"}}) // повтор ничего не меняет
 	// поправки: 2 025 000 × 0,9 + 50 000 = 1 872 500
-	post("/calc/1/adjustments", url.Values{"name": {"покраска"}, "kind": {"pct"}, "value": {"−10"}})
+	post("/calc/1/adjustments", url.Values{"name": {"покраска"}, "kind": {"pct"}, "value": {"\u221210"}})
 	body = post("/calc/1/adjustments", url.Values{"name": {"резина"}, "kind": {"rub"}, "value": {"50 000"}})
-	if !strings.Contains(body, "<strong>1"+nb+"872"+nb+"500"+nb+"₽</strong>") || !strings.Contains(body, "−10"+nb+"%") {
+	if !strings.Contains(body, "<strong>1"+nb+"872"+nb+"500"+nb+"₽</strong>") || !strings.Contains(body, "\u221210"+nb+"%") {
 		t.Errorf("after adjustments, want 1 872 500:\n%s", body)
 	}
 	if body = post("/calc/1/adjustments", url.Values{"name": {"x"}, "kind": {"pct"}, "value": {"много"}}); !strings.Contains(body, "не число") {
@@ -104,6 +105,14 @@ func TestCalculationHTTP(t *testing.T) {
 	}
 	if code, _, _ := do(http.MethodPost, "/calc/1/adjustments", url.Values{"name": {"x"}, "kind": {"pct"}, "value": {"много"}}); code != http.StatusUnprocessableEntity {
 		t.Errorf("bad adjustment without HTMX: %d, want 422", code)
+	}
+	// ключ правильного вида, но не из выборки: иначе он попал бы в счётчик, но не в список «вернуть»
+	if body = post("/calc/1/exclude", url.Values{"key": {"999"}}); !strings.Contains(body, "нет в выборке") || !strings.Contains(body, "Исключены: 1") {
+		t.Errorf("key outside the selection must be rejected:\n%s", body)
+	}
+	// по отдельности каждая поправка больше −100 %, вместе — нет
+	if body = post("/calc/1/adjustments", url.Values{"name": {"x"}, "kind": {"pct"}, "value": {"-95"}}); !strings.Contains(body, "сумма процентных") {
+		t.Errorf("percent adjustments summing to −105 %% must be rejected:\n%s", body)
 	}
 	if body = post("/calc/1/exclude", url.Values{"key": {"1 OR 1=1"}}); !strings.Contains(body, "неверный ключ") {
 		t.Errorf("bad key must show an error:\n%s", body)
@@ -165,5 +174,31 @@ func TestCalculationHTTP(t *testing.T) {
 	}
 	if code, _, _ := do(http.MethodGet, "/calc/2", nil); code != 404 {
 		t.Errorf("deleted calculation: %d, want 404", code)
+	}
+
+	// название по умолчанию из кириллической модели — корректный UTF-8
+	if code, _, body := do(http.MethodPost, "/calc", url.Values{"query": {"src=archive&model=лада/веста"}}); code != http.StatusSeeOther {
+		t.Errorf("create with a Cyrillic model: %d %s", code, body)
+	}
+	var name string
+	if err := pool.QueryRow(ctx, `SELECT name FROM calculation ORDER BY id DESC LIMIT 1`).Scan(&name); err != nil || name != "Лада Веста · архив" {
+		t.Errorf("default name = %q, %v", name, err)
+	}
+
+	// сохранённая выборка перестала собираться: последний результат не затирается нулями
+	var broken int64
+	err = pool.QueryRow(ctx, `
+		INSERT INTO calculation (name, query, brand_slug, model_slug, analogs, median_rub, estimate_rub)
+		VALUES ('старый', 'src=archive&model=camry', 'toyota', 'camry', 7, 1000000, 1000000) RETURNING id`).Scan(&broken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := "/calc/" + strconv.FormatInt(broken, 10)
+	if body = post(path+"/adjustments", url.Values{"name": {"x"}, "kind": {"rub"}, "value": {"1"}}); !strings.Contains(body, "не разбирается") {
+		t.Errorf("broken selection must be shown:\n%s", body)
+	}
+	var analogs int64
+	if err := pool.QueryRow(ctx, `SELECT analogs FROM calculation WHERE id = $1`, broken).Scan(&analogs); err != nil || analogs != 7 {
+		t.Errorf("snapshot of a broken calculation: analogs = %d, %v; want 7 kept", analogs, err)
 	}
 }

@@ -189,10 +189,23 @@ func (s *server) calcAction(change calcChange) http.HandlerFunc {
 	}
 }
 
-func excludeAnalog(ctx context.Context, q *store.Queries, id int64, req Request, r *http.Request) error {
+// excludeAnalog исключает аналог. Ключ должен быть из выборки расчёта: иначе исключение
+// попало бы в счётчик, но не в список «вернуть».
+func (s *server) excludeAnalog(ctx context.Context, q *store.Queries, id int64, req Request, r *http.Request) error {
 	key, err := rowKey(req.Source, r.PostFormValue("key"))
 	if err != nil {
 		return err
+	}
+	src, sq, err := s.resolve(req)
+	if err != nil {
+		return userError("выборка расчёта не собирается: " + err.Error())
+	}
+	rows, err := explorer.Listings(ctx, s.db, src.Only([]string{key}), sq, 1)
+	if err != nil {
+		return err
+	}
+	if len(rows) == 0 {
+		return userError("этого объявления нет в выборке расчёта")
 	}
 	return q.ExcludeAnalog(ctx, store.ExcludeAnalogParams{CalculationID: id, RowKey: key})
 }
@@ -209,6 +222,16 @@ func addAdjustment(ctx context.Context, q *store.Queries, id int64, _ Request, r
 	p, err := parseAdjustment(r.PostFormValue("name"), r.PostFormValue("kind"), r.PostFormValue("value"))
 	if err != nil {
 		return err
+	}
+	if p.Kind == "pct" {
+		// каждая поправка больше −100 %, но вместе они могут обнулить оценку
+		adj, err := q.CalculationAdjustments(ctx, id)
+		if err != nil {
+			return err
+		}
+		if pct, _ := adjustmentSums(adj); pct+p.Value <= -100 {
+			return userError("сумма процентных поправок должна быть больше −100 %")
+		}
 	}
 	p.CalculationID = id
 	return q.AddAdjustment(ctx, p)
@@ -276,8 +299,12 @@ func (s *server) loadCalc(ctx context.Context, id int64) (calcView, error) {
 	return v, nil
 }
 
-// saveResult сохраняет результат расчёта для списка расчётов.
+// saveResult сохраняет результат расчёта для списка расчётов. Если выборка больше не
+// собирается, остаётся последний посчитанный результат: нули были бы неправдой.
 func (s *server) saveResult(ctx context.Context, v calcView) error {
+	if v.err != "" {
+		return nil
+	}
 	p := store.SaveCalculationResultParams{ID: v.id, Analogs: v.summary.Count}
 	if v.estimate != nil {
 		median, est := int64(math.Round(v.summary.Quantiles[2])), int64(math.Round(*v.estimate))
@@ -289,7 +316,12 @@ func (s *server) saveResult(ctx context.Context, v calcView) error {
 // estimate — оценка по медиане аналогов: проценты складываются и применяются к медиане,
 // рубли прибавляются после. Порядок фиксирован, поэтому оценка не зависит от порядка поправок.
 func estimate(median float64, adj []store.CalculationAdjustmentsRow) float64 {
-	var pct, rub float64
+	pct, rub := adjustmentSums(adj)
+	return median*(1+pct/100) + rub
+}
+
+// adjustmentSums — сумма процентных и сумма рублёвых поправок.
+func adjustmentSums(adj []store.CalculationAdjustmentsRow) (pct, rub float64) {
 	for _, a := range adj {
 		if a.Kind == "pct" {
 			pct += a.Value
@@ -297,7 +329,7 @@ func estimate(median float64, adj []store.CalculationAdjustmentsRow) float64 {
 			rub += a.Value
 		}
 	}
-	return median*(1+pct/100) + rub
+	return pct, rub
 }
 
 // parseAdjustment разбирает поправку из формы. Число можно писать по-русски: «−5,5», «50 000».
@@ -313,11 +345,14 @@ func parseAdjustment(name, kind, value string) (store.AddAdjustmentParams, error
 	case kind != "pct" && kind != "rub":
 		return store.AddAdjustmentParams{}, userError("поправка бывает в процентах или в рублях")
 	}
-	s := strings.NewReplacer(" ", "", " ", "", " ", "", ",", ".", "−", "-").Replace(strings.TrimSpace(value))
+	s := strings.NewReplacer(" ", "", "\u00a0", "", "\u202f", "", ",", ".", "\u2212", "-").Replace(strings.TrimSpace(value))
 	v, err := strconv.ParseFloat(s, 64)
-	switch {
-	case err != nil || math.IsNaN(v) || math.IsInf(v, 0):
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
 		return store.AddAdjustmentParams{}, userError(fmt.Sprintf("величина поправки %q — не число", value))
+	}
+	// база хранит два знака после запятой: проверяется то, что будет сохранено
+	v = math.Round(v*100) / 100
+	switch {
 	case v == 0:
 		return store.AddAdjustmentParams{}, userError("поправка 0 ничего не меняет")
 	case kind == "pct" && (v <= -100 || v > 1000):
@@ -325,7 +360,7 @@ func parseAdjustment(name, kind, value string) (store.AddAdjustmentParams, error
 	case kind == "rub" && math.Abs(v) >= 1e10:
 		return store.AddAdjustmentParams{}, userError("поправка в рублях — меньше 10 млрд")
 	}
-	return store.AddAdjustmentParams{Name: name, Kind: kind, Value: math.Round(v*100) / 100}, nil
+	return store.AddAdjustmentParams{Name: name, Kind: kind, Value: v}, nil
 }
 
 var uuidText = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
@@ -353,7 +388,7 @@ func defaultCalcName(r Request) string {
 	if r.Source == SourceArchive {
 		return name + " · архив"
 	}
-	return name + " · " + r.AsOf.In(time.Local).Format("02.01.2006 15:04")
+	return name + " · " + localTime(r.AsOf)
 }
 
 func calcPath(id int64, action string) string {
@@ -397,13 +432,6 @@ func calcSourceLabel(query string) string {
 	return "живые на " + localTime(r.AsOf)
 }
 
-func calcDateLabel(r Request) string {
-	if r.Source == SourceArchive {
-		return "Опубликовано"
-	}
-	return "Появилось"
-}
-
 func localTime(t time.Time) string { return t.In(time.Local).Format("02.01.2006 15:04") }
 
 // adjustmentValue — «−5 %», «+50 000 ₽».
@@ -421,14 +449,7 @@ func adjustmentValue(a store.CalculationAdjustmentsRow) string {
 // estimateFormula показывает, как получена оценка: медиана, затем сумма процентов, затем рубли.
 func estimateFormula(v calcView) string {
 	f := "медиана " + rub(v.summary.Quantiles[2])
-	var pct, rubs float64
-	for _, a := range v.adjustments {
-		if a.Kind == "pct" {
-			pct += a.Value
-		} else {
-			rubs += a.Value
-		}
-	}
+	pct, rubs := adjustmentSums(v.adjustments)
 	if pct != 0 {
 		f += " " + adjustmentValue(store.CalculationAdjustmentsRow{Kind: "pct", Value: pct})
 	}

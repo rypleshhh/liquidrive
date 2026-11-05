@@ -186,6 +186,12 @@ func api(ctx context.Context, log *slog.Logger) error {
 	cfg.MaxConns = 6
 	cfg.ConnConfig.RuntimeParams["statement_timeout"] = "15s"
 	cfg.ConnConfig.RuntimeParams["application_name"] = "liquidrive-api"
+	// Даты архива календарные: сеанс превращает их в полночь своего пояса, а страница
+	// показывает в поясе процесса. При разных поясах дата съехала бы на день. На Linux
+	// TZ задаёт пояс процессу, здесь — и сеансу.
+	if tz := os.Getenv("TZ"); tz != "" {
+		cfg.ConnConfig.RuntimeParams["timezone"] = tz
+	}
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return fmt.Errorf("connect: %w", err)

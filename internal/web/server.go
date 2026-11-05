@@ -76,7 +76,7 @@ func New(ctx context.Context, db *pgxpool.Pool, build BuildFunc, log *slog.Logge
 	mux.HandleFunc("POST /calc", s.createCalc)
 	mux.HandleFunc("GET /calc/{id}", s.calcPage)
 	mux.HandleFunc("POST /calc/{id}/delete", s.deleteCalc)
-	mux.HandleFunc("POST /calc/{id}/exclude", s.calcAction(excludeAnalog))
+	mux.HandleFunc("POST /calc/{id}/exclude", s.calcAction(s.excludeAnalog))
 	mux.HandleFunc("POST /calc/{id}/include", s.calcAction(includeAnalog))
 	mux.HandleFunc("POST /calc/{id}/adjustments", s.calcAction(addAdjustment))
 	mux.HandleFunc("POST /calc/{id}/adjustments/{adj}/delete", s.calcAction(deleteAdjustment))
@@ -96,8 +96,10 @@ func (s *server) explorer(w http.ResponseWriter, r *http.Request) {
 	case req.Filter.Brand != "" || req.Filter.Model != "":
 		p.query = req.Encode()
 	}
-	w.Header().Set("Vary", "HX-Request")
-	if r.Header.Get("HX-Request") == "true" {
+	w.Header().Set("Vary", "HX-Request, HX-History-Restore-Request")
+	// Восстановление истории HTMX (кнопка «назад» без снимка в кэше) тоже приходит
+	// с HX-Request, но заменяет body целиком: ему нужна вся страница.
+	if r.Header.Get("HX-Request") == "true" && r.Header.Get("HX-History-Restore-Request") != "true" {
 		s.render(w, r, results(p.query, p.err))
 		return
 	}
@@ -131,11 +133,7 @@ func (s *server) table(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	dateLabel := "Появилось"
-	if src.From == explorer.Archive.From {
-		dateLabel = "Опубликовано"
-	}
-	s.render(w, r, tableBlock(rows, tableLimit, dateLabel, r.URL.RawQuery))
+	s.render(w, r, tableBlock(rows, tableLimit, dateLabel(src.From == explorer.Archive.From), r.URL.RawQuery))
 }
 
 // charts — три запроса для графиков идут параллельно, каждый на своём соединении пула.
@@ -205,12 +203,11 @@ func (s *server) resolve(req Request) (explorer.Source, explorer.Query, error) {
 
 // checkAsOf: вне периода сбора выборка была бы пустой без объяснения причины.
 func (s *server) checkAsOf(at time.Time) error {
-	const layout = "02.01.2006 15:04"
 	if at.After(time.Now()) {
-		return fmt.Errorf("момент %s ещё не наступил", at.In(time.Local).Format(layout))
+		return fmt.Errorf("момент %s ещё не наступил", localTime(at))
 	}
 	if !s.liveSince.IsZero() && at.Before(s.liveSince) {
-		return fmt.Errorf("живой сбор идёт с %s, раньше данных нет", s.liveSince.In(time.Local).Format(layout))
+		return fmt.Errorf("живой сбор идёт с %s, раньше данных нет", localTime(s.liveSince))
 	}
 	return nil
 }

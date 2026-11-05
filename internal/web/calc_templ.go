@@ -501,7 +501,7 @@ func calcBody(v calcView) templ.Component {
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = listingHead(calcDateLabel(v.req)).Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = listingHead(dateLabel(v.req.Source == SourceArchive)).Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -581,7 +581,7 @@ func calcBody(v calcView) templ.Component {
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = listingHead(calcDateLabel(v.req)).Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = listingHead(dateLabel(v.req.Source == SourceArchive)).Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}

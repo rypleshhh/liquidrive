@@ -109,7 +109,7 @@ templ calcBody(v calcView) {
 				if len(v.analogs) > 0 {
 					<div class="overflow-auto">
 						<table class="listings striped">
-							@listingHead(calcDateLabel(v.req))
+							@listingHead(dateLabel(v.req.Source == SourceArchive))
 							<tbody>
 								for _, r := range v.analogs {
 									<tr>
@@ -133,7 +133,7 @@ templ calcBody(v calcView) {
 					<header>Исключены: { count(int64(v.nExcluded)) }</header>
 					<div class="overflow-auto">
 						<table class="listings striped">
-							@listingHead(calcDateLabel(v.req))
+							@listingHead(dateLabel(v.req.Source == SourceArchive))
 							<tbody>
 								for _, r := range v.excluded {
 									<tr>

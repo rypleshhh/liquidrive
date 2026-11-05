@@ -24,8 +24,8 @@ func TestParseAdjustment(t *testing.T) {
 		kind, value string
 		want        float64
 	}{
-		{"pct", "−5,5", -5.5}, {"pct", "-5", -5}, {"pct", "12.345", 12.35},
-		{"rub", "50 000", 50000}, {"rub", "-150 000", -150000},
+		{"pct", "\u22125,5", -5.5}, {"pct", "-5", -5}, {"pct", "12.345", 12.35},
+		{"rub", "50 000", 50000}, {"rub", "-150\u00a0000", -150000},
 	} {
 		p, err := parseAdjustment("покраска", tc.kind, tc.value)
 		if err != nil || p.Value != tc.want || p.Kind != tc.kind || p.Name != "покраска" {
@@ -34,12 +34,21 @@ func TestParseAdjustment(t *testing.T) {
 	}
 	for _, bad := range [][3]string{
 		{"", "pct", "5"}, {"  ", "pct", "5"}, {"x", "usd", "5"}, {"x", "pct", "пять"}, {"x", "pct", "0"},
-		{"\xef\xee\xea", "pct", "5"}, {"x", "pct", "-100"}, {"x", "pct", "1001"}, {"x", "pct", "NaN"}, {"x", "rub", "Inf"}, {"x", "rub", "1e10"},
+		{"\xef\xee\xea", "pct", "5"}, {"x", "pct", "-100"}, {"x", "pct", "1001"},
+		{"x", "pct", "-99,996"}, {"x", "pct", "0,001"}, {"x", "rub", "-0.004"}, {"x", "pct", "NaN"}, {"x", "rub", "Inf"}, {"x", "rub", "1e10"},
 	} {
 		if _, err := parseAdjustment(bad[0], bad[1], bad[2]); err == nil {
 			t.Errorf("parseAdjustment(%q): want error", bad)
 		} else if _, ok := err.(userError); !ok {
 			t.Errorf("parseAdjustment(%q): %T, want userError", bad, err)
+		}
+	}
+}
+
+func TestTitleCase(t *testing.T) {
+	for in, want := range map[string]string{"toyota": "Toyota", "land_rover": "Land Rover", "лада": "Лада", "": ""} {
+		if got := titleCase(in); got != want {
+			t.Errorf("titleCase(%q) = %q, want %q", in, got, want)
 		}
 	}
 }

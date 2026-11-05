@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/a-h/templ"
 
@@ -191,10 +193,19 @@ func titleCase(slug string) string {
 	parts := strings.Split(slug, "_")
 	for i, p := range parts {
 		if p != "" {
-			parts[i] = strings.ToUpper(p[:1]) + p[1:]
+			first, size := utf8.DecodeRuneInString(p) // первая буква, а не первый байт: модель могут ввести кириллицей
+			parts[i] = string(unicode.ToUpper(first)) + p[size:]
 		}
 	}
 	return strings.Join(parts, " ")
+}
+
+// dateLabel — заголовок столбца даты: у архива дата публикации, у живых — первое появление.
+func dateLabel(archive bool) string {
+	if archive {
+		return "Опубликовано"
+	}
+	return "Появилось"
 }
 
 var statusLabels = map[string]string{"active": "в продаже", "sold": "продано", "removed": "снято", "archived": "в архиве Drom"}

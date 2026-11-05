@@ -70,6 +70,12 @@ func TestExplorerHTTP(t *testing.T) {
 		}
 	}
 
+	// восстановление истории HTMX («назад» без снимка) заменяет body: нужна вся страница
+	_, _, body = get("/explorer?src=archive&model=toyota/camry", "HX-Request", "true", "HX-History-Restore-Request", "true")
+	if !strings.Contains(body, `<form id="filters"`) {
+		t.Errorf("history restore must get the whole page, got:\n%.200s", body)
+	}
+
 	_, _, body = get("/explorer?src=archive&model=toyota/camry", "HX-Request", "true")
 	if !strings.HasPrefix(body, `<section id="results">`) {
 		t.Errorf("HTMX request must get only the results container, got:\n%.200s", body)
@@ -138,7 +144,7 @@ func TestExplorerHTTP(t *testing.T) {
 		t.Fatalf("seed states: %v", err)
 	}
 	_, _, body = get("/explorer/table?src=live&model=lada/vesta&at=2026-10-02T12:00")
-	if strings.Count(body, "<tr>") != 2 || !strings.Contains(body, "850 000") {
+	if strings.Count(body, "<tr>") != 2 || !strings.Contains(body, "850\u00a0000") {
 		t.Errorf("as-of table: want the listing sold now but active on 2026-10-02 at 850 000:\n%s", body)
 	}
 	// вне периода сбора — объяснение вместо пустой выборки
