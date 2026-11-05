@@ -1,0 +1,14 @@
+/* Плотнее, чем Pico по умолчанию: фильтры и таблицы должны помещаться на экран. */
+:root {
+  --pico-font-size: 87.5%;
+  --pico-spacing: 0.75rem;
+  --pico-form-element-spacing-vertical: 0.4rem;
+  --pico-form-element-spacing-horizontal: 0.6rem;
+}
+fieldset legend { font-weight: 600; }
+fieldset label { margin-bottom: 0.15rem; }
+.range input { min-width: 0; }
+table.listings td, table.listings th, table.summary td, table.summary th { padding: 0.3rem 0.5rem; }
+td.num { text-align: right; white-space: nowrap; }
+.error { color: var(--pico-del-color); }
+.htmx-request [aria-busy], [aria-busy].htmx-request { opacity: 1; }

@@ -23,6 +23,7 @@ import (
 	"github.com/rypleshhh/liquidrive/internal/crawler"
 	"github.com/rypleshhh/liquidrive/internal/ingest"
 	"github.com/rypleshhh/liquidrive/internal/source/drom"
+	"github.com/rypleshhh/liquidrive/internal/web"
 	"github.com/rypleshhh/liquidrive/migrations"
 )
 
@@ -31,6 +32,7 @@ const usage = `usage: liquidrive <command> [flags]
 commands:
   migrate          apply database migrations
   worker           crawl Drom on schedule and serve /metrics
+  api              serve the Market Explorer UI
   reprocess        rebuild observation state and events from raw snapshots
   import-archive   load the Drom archive CSV into archive.drom_listing`
 
@@ -67,6 +69,8 @@ func run(args []string) error {
 		return nil
 	case "worker":
 		return worker(ctx, log)
+	case "api":
+		return api(ctx, log)
 	case "reprocess":
 		return reprocess(ctx, log)
 	case "import-archive":
@@ -167,6 +171,52 @@ func worker(ctx context.Context, log *slog.Logger) error {
 		log.Error("stop metrics server", "err", err)
 	}
 	return runErr
+}
+
+func api(ctx context.Context, log *slog.Logger) error {
+	dsn, err := requireEnv("DATABASE_URL")
+	if err != nil {
+		return err
+	}
+	cfg, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		return fmt.Errorf("DATABASE_URL: %w", err)
+	}
+	// На VPS 2 vCPU: больше нескольких тяжёлых запросов одновременно только толкаются.
+	cfg.MaxConns = 6
+	cfg.ConnConfig.RuntimeParams["statement_timeout"] = "15s"
+	cfg.ConnConfig.RuntimeParams["application_name"] = "liquidrive-api"
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		return fmt.Errorf("connect: %w", err)
+	}
+	defer pool.Close()
+
+	handler, err := web.New(ctx, pool, nil, log)
+	if err != nil {
+		return err
+	}
+	srv := &http.Server{
+		Addr:              envOr("API_ADDR", "127.0.0.1:8080"),
+		Handler:           handler,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+	}
+	srvErr := make(chan error, 1)
+	go func() { srvErr <- srv.ListenAndServe() }()
+	log.Info("api started", "addr", srv.Addr)
+
+	select {
+	case <-ctx.Done():
+	case err := <-srvErr:
+		return fmt.Errorf("api server: %w", err)
+	}
+	log.Info("shutting down")
+	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	return srv.Shutdown(shutdownCtx)
 }
 
 func reprocess(ctx context.Context, log *slog.Logger) error {

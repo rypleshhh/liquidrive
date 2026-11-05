@@ -3,6 +3,7 @@ module github.com/rypleshhh/liquidrive
 go 1.27.3
 
 require (
+	github.com/a-h/templ v0.3.1100
 	github.com/jackc/pgx/v5 v5.12.0
 	github.com/pressly/goose/v3 v3.29.0
 	github.com/prometheus/client_golang v1.25.0

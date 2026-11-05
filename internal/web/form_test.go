@@ -1,0 +1,82 @@
+package web
+
+import (
+	"net/url"
+	"reflect"
+	"testing"
+	"time"
+
+	"github.com/rypleshhh/liquidrive/internal/explorer"
+	"github.com/rypleshhh/liquidrive/internal/vehicle"
+)
+
+func TestParseRequest(t *testing.T) {
+	q, _ := url.ParseQuery("src=archive&model=toyota/camry&year_from=2018&year_to=2020&mileage_to=180%20000" +
+		"&price_from=1500000&engine_from=2,5&engine_to=2.5&region=77&region=50&transmission=automatic" +
+		"&seller=private&seller=dealer&published_from=2024-01-01&new=1&sort=-price")
+	got, err := ParseRequest(q)
+	if err != nil {
+		t.Fatalf("ParseRequest: %v", err)
+	}
+	want := Request{Source: SourceArchive, Filter: explorer.Filter{
+		Brand: "toyota", Model: "camry", YearFrom: 2018, YearTo: 2020, MileageTo: 180000, PriceFrom: 1500000,
+		EngineFrom: 2.5, EngineTo: 2.5, Regions: []int16{77, 50},
+		Transmissions: []vehicle.Transmission{vehicle.Automatic},
+		Sellers:       []vehicle.Seller{vehicle.Private, vehicle.Dealer},
+		PublishedFrom: time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC), IncludeNew: true, Sort: "-price",
+	}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got  %+v\nwant %+v", got, want)
+	}
+
+	if r, err := ParseRequest(url.Values{}); err != nil || r.Source != SourceLive {
+		t.Errorf("empty query: %+v, %v; want live source", r, err)
+	}
+
+	for _, bad := range []string{
+		"src=all", "model=camry", "year_from=2018.5", "year_to=99999", "price_to=дорого",
+		"engine_from=два", "region=moscow", "published_from=01.01.2024",
+	} {
+		q, _ := url.ParseQuery(bad)
+		if _, err := ParseRequest(q); err == nil {
+			t.Errorf("ParseRequest(%s): want error", bad)
+		}
+	}
+}
+
+func TestEncodeCanonical(t *testing.T) {
+	a, _ := url.ParseQuery("seller=dealer&seller=private&region=77&region=50&model=lada/vesta&src=live&year_from=2019")
+	b, _ := url.ParseQuery("src=live&year_from=2019&region=50&region=77&model=lada/vesta&seller=private&seller=dealer")
+	ra, _ := ParseRequest(a)
+	rb, _ := ParseRequest(b)
+	if ra.Encode() != rb.Encode() {
+		t.Errorf("same selection, different encodings:\n%s\n%s", ra.Encode(), rb.Encode())
+	}
+	// разбор закодированного даёт ту же выборку
+	back, _ := url.ParseQuery(ra.Encode())
+	if rc, err := ParseRequest(back); err != nil || rc.Encode() != ra.Encode() {
+		t.Errorf("round trip: %v, %s", err, rc.Encode())
+	}
+}
+
+func TestDromURL(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://auto.drom.ru/kazan/lada/vesta/1.html": "https://auto.drom.ru/kazan/lada/vesta/1.html",
+		"javascript:alert(1)":                          "#",
+		"https://evil.example/drom.ru":                 "#",
+		"https://drom.ru.evil.example/":                "#",
+		"http://auto.drom.ru/x":                        "#",
+	} {
+		if got := string(dromURL(in)); got != want {
+			t.Errorf("dromURL(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestCount(t *testing.T) {
+	for in, want := range map[int64]string{0: "0", 999: "999", 1000: "1\u00a0000", 1250000: "1\u00a0250\u00a0000", -15000: "-15\u00a0000"} {
+		if got := count(in); got != want {
+			t.Errorf("count(%d) = %q, want %q", in, got, want)
+		}
+	}
+}

@@ -12,7 +12,7 @@
 - Go 1.27
 - PostgreSQL 18
 - [uv](https://docs.astral.sh/uv/) для ноутбуков в `ml/`
-- для разработки: [sqlc](https://sqlc.dev) и [goose](https://github.com/pressly/goose); бинарю они не нужны, миграции встроены в него
+- для разработки: [sqlc](https://sqlc.dev), [goose](https://github.com/pressly/goose) и [templ](https://templ.guide); бинарю они не нужны: миграции, сгенерированный код и статика встроены в него
 
 ## Команды
 
@@ -21,6 +21,7 @@ go build -o bin/liquidrive ./cmd/liquidrive
 
 liquidrive migrate          # применить миграции
 liquidrive worker           # сбор по расписанию и /metrics
+liquidrive api              # Market Explorer
 liquidrive reprocess        # пересобрать наблюдения и события из сырых снимков
 liquidrive import-archive   # загрузить архив Drom
 ```
@@ -59,6 +60,7 @@ cp .env.example .env
 | `CRAWL_INTERVAL` | период прохода по выдаче, по умолчанию `6h` |
 | `CRAWL_STALE_AFTER` | предупреждение, если по сегменту столько не было успешного прохода, по умолчанию `12h` |
 | `METRICS_ADDR` | адрес `/metrics`, по умолчанию `localhost:9090` |
+| `API_ADDR` | адрес Market Explorer, по умолчанию `127.0.0.1:8080` |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | куда слать предупреждения; без них они пишутся в лог |
 | `DROM_ARCHIVE_CSV` | путь к CSV архива Drom |
 | `TEST_DATABASE_URL` | сервер для интеграционных тестов, роли нужно право CREATEDB |
@@ -73,6 +75,20 @@ set -a; . ./.env; set +a
 ```powershell
 Get-Content .env | Where-Object { $_ -match '^\w+=' } | ForEach-Object { $k, $v = $_ -split '=', 2; Set-Item "env:$k" $v }
 ```
+
+## Market Explorer
+
+`liquidrive api` — веб-интерфейс ручной аналитики. Выборка задаётся моделью, источником (живые объявления или архив) и фильтрами; все параметры лежат в адресе страницы, поэтому ссылка воспроизводит выборку. Сводка цены и таблица объявлений — отдельные блоки, браузер запрашивает их параллельно.
+
+Страницы рендерятся на сервере ([templ](https://templ.guide)), частичные обновления — [htmx](https://htmx.org) 2.0.11 (0BSD), стили — [Pico CSS](https://picocss.com) 2.1.1 (MIT). Файлы библиотек лежат в `internal/web/static/vendor` и встроены в бинарь; адрес статики содержит хэш содержимого, поэтому браузер кэширует её бессрочно. Сгенерированный templ-код хранится в репозитории, после правки `.templ` — `templ generate`.
+
+Сервер слушает только `127.0.0.1`. На VPS порт наружу не открывается, доступ — через SSH-туннель:
+
+```bash
+ssh -L 8080:127.0.0.1:8080 user@vps   # затем http://localhost:8080
+```
+
+Пул соединений api — 6, `statement_timeout` — 15 с, блок страницы ждёт ответа не дольше 10 с. Страницы отдаются с `Content-Security-Policy: default-src 'self'`, POST-запросы проверяются `http.CrossOriginProtection`.
 
 ## Сбор объявлений
 
