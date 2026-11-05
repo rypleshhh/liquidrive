@@ -105,5 +105,8 @@ func reprocessListing(ctx context.Context, q *store.Queries, id pgtype.UUID) (ob
 	if err := q.RefreshListingState(ctx, id); err != nil {
 		return 0, 0, fmt.Errorf("refresh state: %w", err)
 	}
+	if err := rebuildStates(ctx, q, id); err != nil {
+		return 0, 0, err
+	}
 	return observations, events, nil
 }

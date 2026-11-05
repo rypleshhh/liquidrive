@@ -76,3 +76,13 @@ type Query struct {
 	OrderBy string         // без слов ORDER BY
 	Args    map[string]any // значения для именованных параметров (@name) в Where
 }
+
+// LiveAsOfColumns — живые объявления на момент T: listing l и интервал состояния listing_state s.
+// Условия на момент и статус (s.valid_during @> T, s.status = 'active') добавляет вызывающий код.
+// Цена и пробег — на момент T; остальные признаки — из последней выдачи: у объявления они
+// практически не меняются.
+var LiveAsOfColumns = func() Columns {
+	c := LiveColumns
+	c.Price, c.Mileage = "s.price_rub", "s.mileage_km"
+	return c
+}()

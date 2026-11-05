@@ -21,6 +21,15 @@ func (q *Queries) DeleteListingEvents(ctx context.Context, listingID pgtype.UUID
 	return err
 }
 
+const deleteListingStates = `-- name: DeleteListingStates :exec
+DELETE FROM listing_state WHERE listing_id = $1
+`
+
+func (q *Queries) DeleteListingStates(ctx context.Context, listingID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteListingStates, listingID)
+	return err
+}
+
 const findRepostCandidate = `-- name: FindRepostCandidate :one
 SELECT l.id
 FROM listing l
@@ -92,6 +101,34 @@ func (q *Queries) InsertEvent(ctx context.Context, arg InsertEventParams) error 
 	return err
 }
 
+const insertListingState = `-- name: InsertListingState :exec
+INSERT INTO listing_state (listing_id, valid_during, status, price_rub, mileage_km)
+VALUES ($1, tstzrange($2::timestamptz, $3::timestamptz, '[)'),
+        $4, $5, $6)
+`
+
+type InsertListingStateParams struct {
+	ListingID pgtype.UUID
+	ValidFrom time.Time
+	ValidTo   *time.Time
+	Status    string
+	PriceRub  *int64
+	MileageKm *int32
+}
+
+// A NULL upper bound leaves the interval open.
+func (q *Queries) InsertListingState(ctx context.Context, arg InsertListingStateParams) error {
+	_, err := q.db.Exec(ctx, insertListingState,
+		arg.ListingID,
+		arg.ValidFrom,
+		arg.ValidTo,
+		arg.Status,
+		arg.PriceRub,
+		arg.MileageKm,
+	)
+	return err
+}
+
 const insertObservation = `-- name: InsertObservation :execrows
 INSERT INTO listing_observation (listing_id, observed_at, kind, snapshot_id, status, price_rub, mileage_km)
 VALUES ($1, $2, $3, $4, $5, $6, $7)
@@ -122,6 +159,19 @@ func (q *Queries) InsertObservation(ctx context.Context, arg InsertObservationPa
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const latestObservationAt = `-- name: LatestObservationAt :one
+SELECT max(observed_at)::timestamptz AS observed_at
+FROM listing_observation
+WHERE listing_id = $1
+`
+
+func (q *Queries) LatestObservationAt(ctx context.Context, listingID pgtype.UUID) (time.Time, error) {
+	row := q.db.QueryRow(ctx, latestObservationAt, listingID)
+	var observed_at time.Time
+	err := row.Scan(&observed_at)
+	return observed_at, err
 }
 
 const listingByExternalID = `-- name: ListingByExternalID :one
@@ -184,6 +234,49 @@ func (q *Queries) ListingIDs(ctx context.Context) ([]pgtype.UUID, error) {
 	return items, nil
 }
 
+const observationStates = `-- name: ObservationStates :many
+SELECT observed_at, kind, status, price_rub, mileage_km
+FROM listing_observation
+WHERE listing_id = $1
+ORDER BY observed_at, kind
+`
+
+type ObservationStatesRow struct {
+	ObservedAt time.Time
+	Kind       string
+	Status     string
+	PriceRub   *int64
+	MileageKm  *int32
+}
+
+// All observations of a listing in time order. At equal observed_at the search
+// observation comes last, as in RefreshListingState.
+func (q *Queries) ObservationStates(ctx context.Context, listingID pgtype.UUID) ([]ObservationStatesRow, error) {
+	rows, err := q.db.Query(ctx, observationStates, listingID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ObservationStatesRow
+	for rows.Next() {
+		var i ObservationStatesRow
+		if err := rows.Scan(
+			&i.ObservedAt,
+			&i.Kind,
+			&i.Status,
+			&i.PriceRub,
+			&i.MileageKm,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const observationsWithPayload = `-- name: ObservationsWithPayload :many
 SELECT o.observed_at, o.kind, s.payload
 FROM listing_observation o
@@ -216,6 +309,25 @@ func (q *Queries) ObservationsWithPayload(ctx context.Context, listingID pgtype.
 		return nil, err
 	}
 	return items, nil
+}
+
+const openListingState = `-- name: OpenListingState :one
+SELECT status, price_rub, mileage_km
+FROM listing_state
+WHERE listing_id = $1 AND upper_inf(valid_during)
+`
+
+type OpenListingStateRow struct {
+	Status    string
+	PriceRub  *int64
+	MileageKm *int32
+}
+
+func (q *Queries) OpenListingState(ctx context.Context, listingID pgtype.UUID) (OpenListingStateRow, error) {
+	row := q.db.QueryRow(ctx, openListingState, listingID)
+	var i OpenListingStateRow
+	err := row.Scan(&i.Status, &i.PriceRub, &i.MileageKm)
+	return i, err
 }
 
 const previousCardPayload = `-- name: PreviousCardPayload :one

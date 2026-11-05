@@ -159,6 +159,9 @@ func record(ctx context.Context, q *store.Queries, listingID pgtype.UUID, obs ob
 	if err := q.RefreshListingState(ctx, listingID); err != nil {
 		return false, false, fmt.Errorf("refresh state: %w", err)
 	}
+	if err := updateStates(ctx, q, listingID, at, obs.state); err != nil {
+		return false, false, err
+	}
 	return true, changed(events), nil
 }
 

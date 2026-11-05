@@ -149,3 +149,30 @@ WHERE listing_id = @listing_id AND observed_at = @observed_at AND kind = @kind;
 
 -- name: DeleteListingEvents :exec
 DELETE FROM listing_event WHERE listing_id = @listing_id;
+
+-- All observations of a listing in time order. At equal observed_at the search
+-- observation comes last, as in RefreshListingState.
+-- name: ObservationStates :many
+SELECT observed_at, kind, status, price_rub, mileage_km
+FROM listing_observation
+WHERE listing_id = @listing_id
+ORDER BY observed_at, kind;
+
+-- name: LatestObservationAt :one
+SELECT max(observed_at)::timestamptz AS observed_at
+FROM listing_observation
+WHERE listing_id = @listing_id;
+
+-- name: DeleteListingStates :exec
+DELETE FROM listing_state WHERE listing_id = @listing_id;
+
+-- A NULL upper bound leaves the interval open.
+-- name: InsertListingState :exec
+INSERT INTO listing_state (listing_id, valid_during, status, price_rub, mileage_km)
+VALUES (@listing_id, tstzrange(@valid_from::timestamptz, sqlc.narg(valid_to)::timestamptz, '[)'),
+        @status, @price_rub, @mileage_km);
+
+-- name: OpenListingState :one
+SELECT status, price_rub, mileage_km
+FROM listing_state
+WHERE listing_id = @listing_id AND upper_inf(valid_during);

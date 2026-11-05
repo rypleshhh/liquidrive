@@ -167,6 +167,14 @@ type ListingObservation struct {
 	MileageKm  *int32
 }
 
+type ListingState struct {
+	ListingID   pgtype.UUID
+	ValidDuring pgtype.Range[pgtype.Timestamptz]
+	Status      string
+	PriceRub    *int64
+	MileageKm   *int32
+}
+
 type ParseFailure struct {
 	ID        pgtype.UUID
 	Url       string

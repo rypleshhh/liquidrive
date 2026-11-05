@@ -145,6 +145,7 @@ func TestReprocessRebuildsSameState(t *testing.T) {
 	}
 
 	exec(t, pool, "DELETE FROM listing_event")
+	exec(t, pool, "DELETE FROM listing_state")
 	exec(t, pool, "UPDATE listing_observation SET status = 'active', price_rub = NULL, mileage_km = NULL")
 	exec(t, pool, `UPDATE listing SET status = 'active', price_rub = NULL, mileage_km = NULL,
 		is_new = false, location_country_id = NULL, transmission = NULL, fuel = NULL, drive = NULL,
@@ -276,6 +277,9 @@ func dumpState(t *testing.T, pool *pgxpool.Pool) string {
 		        coalesce(drive, '-'), coalesce(body, '-'), coalesce(engine_volume_l, -1),
 		        coalesce(power_hp, -1), coalesce(seller, '-')
 		 FROM listing ORDER BY 1`,
+		`SELECT l.external_id, lower(s.valid_during), coalesce(upper(s.valid_during)::text, 'open'),
+		        s.status, coalesce(s.price_rub, -1), coalesce(s.mileage_km, -1)
+		 FROM listing_state s JOIN listing l ON l.id = s.listing_id ORDER BY 1, 2`,
 	} {
 		rows, err := pool.Query(context.Background(), q)
 		if err != nil {
@@ -366,3 +370,73 @@ func readFixture(t *testing.T, name string) []byte {
 // now: партиции наблюдений создаются от текущего месяца, поэтому время в тестах относительное.
 // Точность до микросекунд, как в timestamptz.
 func now() time.Time { return time.Now().UTC().Truncate(time.Microsecond) }
+
+func TestStatesOutOfOrder(t *testing.T) {
+	pool := testdb.New(t)
+	t0 := now()
+	page := searchFixture(t)
+	price := page.Items[0].PriceRub
+	withItem0Price := func(p int64) drom.SearchPage {
+		next := searchFixture(t)
+		next.Items[0] = mutate(t, next.Items[0], withPrice(p))
+		return next
+	}
+	recordPage(t, pool, page, t0)
+	recordPage(t, pool, withItem0Price(price-100000), t0.Add(12*time.Hour))
+	// проверка в середине записана последней, например задача на карточку отработала с опозданием
+	recordPage(t, pool, withItem0Price(price-50000), t0.Add(6*time.Hour))
+
+	type row struct {
+		from  time.Time
+		open  bool
+		price int64
+	}
+	rows, err := pool.Query(context.Background(), `
+		SELECT lower(s.valid_during), upper_inf(s.valid_during), s.price_rub
+		FROM listing_state s JOIN listing l ON l.id = s.listing_id
+		WHERE l.external_id = $1 ORDER BY 1`, page.Items[0].ID)
+	if err != nil {
+		t.Fatalf("query states: %v", err)
+	}
+	got, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (row, error) {
+		var x row
+		return x, r.Scan(&x.from, &x.open, &x.price)
+	})
+	if err != nil {
+		t.Fatalf("collect states: %v", err)
+	}
+	want := []row{
+		{t0, false, price},
+		{t0.Add(6 * time.Hour), false, price - 50000},
+		{t0.Add(12 * time.Hour), true, price - 100000},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("states = %+v, want %+v", got, want)
+	}
+	for i := range want {
+		if !got[i].from.Equal(want[i].from) || got[i].open != want[i].open || got[i].price != want[i].price {
+			t.Errorf("state %d = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+
+	// открытый интервал всегда совпадает с текущим состоянием объявления
+	var mismatched int
+	err = pool.QueryRow(context.Background(), `
+		SELECT count(*) FROM listing l
+		LEFT JOIN listing_state s ON s.listing_id = l.id AND upper_inf(s.valid_during)
+		WHERE s.listing_id IS NULL OR s.status <> l.status
+		   OR s.price_rub IS DISTINCT FROM l.price_rub OR s.mileage_km IS DISTINCT FROM l.mileage_km`).Scan(&mismatched)
+	if err != nil || mismatched != 0 {
+		t.Errorf("listings whose open state differs from listing = %d, err %v", mismatched, err)
+	}
+
+	// рынок на дату: на t0+7ч объявление стоит уже по второй цене
+	var priceAt int64
+	err = pool.QueryRow(context.Background(), `
+		SELECT s.price_rub FROM listing_state s JOIN listing l ON l.id = s.listing_id
+		WHERE l.external_id = $1 AND s.valid_during @> $2::timestamptz`,
+		page.Items[0].ID, t0.Add(7*time.Hour)).Scan(&priceAt)
+	if err != nil || priceAt != price-50000 {
+		t.Errorf("price at t0+7h = %d, err %v; want %d", priceAt, err, price-50000)
+	}
+}
