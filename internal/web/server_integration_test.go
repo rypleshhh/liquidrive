@@ -27,8 +27,9 @@ func TestExplorerHTTP(t *testing.T) {
 		FROM generate_series(1, 5) g;
 		INSERT INTO listing (source_id, external_id, url, brand_slug, model_slug, region_code, year, status,
 		                     price_rub, first_seen_at, last_seen_at)
-		VALUES (1, 1, 'javascript:alert(1)', 'lada', 'vesta', 16, 2020, 'active', 900000, now(), now()),
-		       (1, 2, 'https://auto.drom.ru/kazan/lada/vesta/2.html', 'lada', 'vesta', 16, 2020, 'sold', 950000, now(), now())`)
+		VALUES (1, 1, 'javascript:alert(1)', 'lada', 'vesta', 16, 2020, 'active', 900000, '2026-09-01 00:00+03', now()),
+		       (1, 2, 'https://auto.drom.ru/kazan/lada/vesta/2.html', 'lada', 'vesta', 16, 2020, 'sold', 950000,
+		        '2026-09-15 00:00+03', now())`)
 	if err != nil {
 		t.Fatalf("seed: %v", err)
 	}
@@ -108,5 +109,49 @@ func TestExplorerHTTP(t *testing.T) {
 
 	if code, _, _ := get("/static/vendor/nope.js"); code != 404 {
 		t.Errorf("unknown static: %d, want 404", code)
+	}
+
+	// CSV: BOM, «;», заголовок и строка на объявление; чужая ссылка не попадает в файл
+	code, hdr, body = get("/explorer/export.csv?src=archive&model=toyota/camry")
+	lines := strings.Split(strings.TrimSuffix(body, "\n"), "\n")
+	if code != 200 || hdr.Get("Content-Type") != "text/csv; charset=utf-8" ||
+		!strings.HasPrefix(body, "\uFEFFid_drom;url;год;цена_руб;") || len(lines) != 6 ||
+		lines[1] != ";https://auto.drom.ru/moscow/toyota/camry/1.html;2019;2010000;;Москва;автомат;;;;;;;2024-05-01" {
+		t.Errorf("archive csv: %d %q\n%s", code, hdr.Get("Content-Type"), body)
+	}
+	_, _, body = get("/explorer/export.csv?src=live&model=lada/vesta")
+	if lines := strings.Split(strings.TrimSuffix(body, "\n"), "\n"); len(lines) != 2 || !strings.HasPrefix(lines[1], "1;;2020;900000;") {
+		t.Errorf("live csv: want 1 row without the javascript: link:\n%s", body)
+	}
+	// ошибка в выборке — 400 с текстом, а не HTML под именем .csv
+	code, hdr, body = get("/explorer/export.csv?src=live&model=lada/vesta&year_from=abc")
+	if code != 400 || strings.HasPrefix(hdr.Get("Content-Type"), "text/csv") || !strings.Contains(body, "year_from") {
+		t.Errorf("bad csv request: %d %q %q", code, hdr.Get("Content-Type"), body)
+	}
+
+	// рынок на дату: состояние из listing_state, а не текущее из listing
+	_, err = pool.Exec(ctx, `
+		INSERT INTO listing_state (listing_id, valid_during, status, price_rub)
+		SELECT id, tstzrange(timestamptz '2026-10-01 00:00+03', NULL), 'active', 850000
+		FROM listing WHERE external_id = 2`)
+	if err != nil {
+		t.Fatalf("seed states: %v", err)
+	}
+	_, _, body = get("/explorer/table?src=live&model=lada/vesta&at=2026-10-02T12:00")
+	if strings.Count(body, "<tr>") != 2 || !strings.Contains(body, "850 000") {
+		t.Errorf("as-of table: want the listing sold now but active on 2026-10-02 at 850 000:\n%s", body)
+	}
+	// вне периода сбора — объяснение вместо пустой выборки
+	for at, want := range map[string]string{
+		"2026-08-01T00:00": "живой сбор идёт с 01.09.2026", // начало сбора — 1 сентября
+		"2100-01-01T00:00": "ещё не наступил",
+	} {
+		if _, _, body = get("/explorer/summary?src=live&model=lada/vesta&at=" + at); !strings.Contains(body, want) {
+			t.Errorf("at=%s: want %q in:\n%s", at, want, body)
+		}
+	}
+	_, _, body = get("/explorer/summary?src=archive&model=toyota/camry&at=2026-10-02T12:00")
+	if !strings.Contains(body, `class="error"`) {
+		t.Errorf("archive with at: want an error block:\n%s", body)
 	}
 }

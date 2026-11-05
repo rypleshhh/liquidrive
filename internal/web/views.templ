@@ -42,6 +42,10 @@ templ explorerPage(p page) {
 					<legend>Источник</legend>
 					<label><input type="radio" name="src" value="live" checked?={ p.req.Source == SourceLive }/> живые объявления</label>
 					<label><input type="radio" name="src" value="archive" checked?={ p.req.Source == SourceArchive }/> архив 2007–2025</label>
+					<label>
+						Рынок на момент <small>(живые; пусто — сейчас)</small>
+						<input type="datetime-local" name="at" value={ asOfValue(p.req) }/>
+					</label>
 				</fieldset>
 				<label>
 					Модель
@@ -157,8 +161,12 @@ templ summaryBlock(s explorer.Summary) {
 	</article>
 }
 
-templ tableBlock(rows []explorer.Row, limit int, dateLabel string) {
+templ tableBlock(rows []explorer.Row, limit int, dateLabel, query string) {
 	<article id="table">
+		<p>
+			<a href={ templ.SafeURL("/explorer/export.csv?" + query) } download>Скачать выборку в CSV</a>
+			<small>первые { count(exportLimit) } строк в порядке сортировки</small>
+		</p>
 		if len(rows) == 0 {
 			<p>Объявлений не нашлось.</p>
 		} else {

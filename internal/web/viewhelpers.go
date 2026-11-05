@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/a-h/templ"
 
@@ -49,6 +50,13 @@ var (
 		{string(vehicle.Commercial), "коммерческий"},
 	}
 )
+
+func asOfValue(r Request) string {
+	if r.AsOf.IsZero() {
+		return ""
+	}
+	return r.AsOf.In(time.Local).Format(asOfLayout)
+}
 
 func modelValue(f explorer.Filter) string {
 	if f.Brand == "" && f.Model == "" {

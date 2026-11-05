@@ -4,6 +4,7 @@ package web
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"time"
@@ -31,11 +32,12 @@ const (
 const queryTimeout = 10 * time.Second
 
 type server struct {
-	db     *pgxpool.Pool
-	build  BuildFunc
-	assets assets
-	models []string
-	log    *slog.Logger
+	db        *pgxpool.Pool
+	build     BuildFunc
+	assets    assets
+	models    []string
+	liveSince time.Time // начало живого сбора
+	log       *slog.Logger
 }
 
 // New собирает обработчик HTTP. models загружаются один раз: архив неизменен, а новые модели
@@ -49,10 +51,14 @@ func New(ctx context.Context, db *pgxpool.Pool, build BuildFunc, log *slog.Logge
 	if err != nil {
 		return nil, err
 	}
+	liveSince, err := loadLiveSince(ctx, db)
+	if err != nil {
+		return nil, err
+	}
 	if build == nil {
 		build = temporaryBuild
 	}
-	s := &server{db: db, build: build, assets: a, models: models, log: log}
+	s := &server{db: db, build: build, assets: a, models: models, liveSince: liveSince, log: log}
 
 	mux := http.NewServeMux()
 	mux.Handle("GET /static/{name...}", a)
@@ -65,6 +71,7 @@ func New(ctx context.Context, db *pgxpool.Pool, build BuildFunc, log *slog.Logge
 	mux.HandleFunc("GET /explorer/table", s.table)
 	mux.HandleFunc("GET /explorer/charts", s.charts)
 	mux.HandleFunc("GET /listing/{id}", s.listing)
+	mux.HandleFunc("GET /explorer/export.csv", s.exportCSV)
 
 	// POST-запросы появятся с расчётами; защита от CSRF по Sec-Fetch-Site/Origin, без токенов.
 	return securityHeaders(http.NewCrossOriginProtection().Handler(mux)), nil
@@ -120,7 +127,7 @@ func (s *server) table(w http.ResponseWriter, r *http.Request) {
 	if src.From == explorer.Archive.From {
 		dateLabel = "Опубликовано"
 	}
-	s.render(w, r, tableBlock(rows, tableLimit, dateLabel))
+	s.render(w, r, tableBlock(rows, tableLimit, dateLabel, r.URL.RawQuery))
 }
 
 // charts — три запроса для графиков идут параллельно, каждый на своём соединении пула.
@@ -154,21 +161,44 @@ func (s *server) charts(w http.ResponseWriter, r *http.Request) {
 
 // prepare разбирает выборку блока и собирает условия. Ошибку пользователя показывает в блоке.
 func (s *server) prepare(w http.ResponseWriter, r *http.Request) (explorer.Source, explorer.Query, bool) {
-	req, err := ParseRequest(r.URL.Query())
-	if err != nil {
-		s.render(w, r, blockError(err.Error()))
-		return explorer.Source{}, explorer.Query{}, false
-	}
-	src := explorer.Live
-	if req.Source == SourceArchive {
-		src = explorer.Archive
-	}
-	q, err := s.build(src.Columns, req.Filter)
+	_, src, q, err := s.selection(r)
 	if err != nil {
 		s.render(w, r, blockError(err.Error()))
 		return explorer.Source{}, explorer.Query{}, false
 	}
 	return src, q, true
+}
+
+// selection — источник и условия выборки из адреса запроса. Ошибка — ошибка пользователя.
+func (s *server) selection(r *http.Request) (Request, explorer.Source, explorer.Query, error) {
+	req, err := ParseRequest(r.URL.Query())
+	if err != nil {
+		return req, explorer.Source{}, explorer.Query{}, err
+	}
+	src := explorer.Live
+	switch {
+	case req.Source == SourceArchive:
+		src = explorer.Archive
+	case !req.AsOf.IsZero():
+		if err := s.checkAsOf(req.AsOf); err != nil {
+			return req, explorer.Source{}, explorer.Query{}, err
+		}
+		src = explorer.LiveAsOf(req.AsOf)
+	}
+	q, err := s.build(src.Columns, req.Filter)
+	return req, src, q, err
+}
+
+// checkAsOf: вне периода сбора выборка была бы пустой без объяснения причины.
+func (s *server) checkAsOf(at time.Time) error {
+	const layout = "02.01.2006 15:04"
+	if at.After(time.Now()) {
+		return fmt.Errorf("момент %s ещё не наступил", at.In(time.Local).Format(layout))
+	}
+	if !s.liveSince.IsZero() && at.Before(s.liveSince) {
+		return fmt.Errorf("живой сбор идёт с %s, раньше данных нет", s.liveSince.In(time.Local).Format(layout))
+	}
+	return nil
 }
 
 // fail — ошибка сервера: подробности в лог, пользователю — короткое сообщение.

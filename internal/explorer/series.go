@@ -22,7 +22,11 @@ func Points(ctx context.Context, db DB, src Source, q Query, limit int) ([]Point
 	sql := fmt.Sprintf(`SELECT %s, %s, coalesce(%s = 'dealer', false) FROM %s
 		WHERE %s AND %s IS NOT NULL ORDER BY hashtext(%s::text) LIMIT %s`,
 		c.Mileage, c.Price, c.Seller, src.From, src.where(q), c.Mileage, c.ID, strconv.Itoa(limit))
-	rows, err := db.Query(ctx, sql, pgx.NamedArgs(q.Args))
+	args, err := src.args(q)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := db.Query(ctx, sql, args)
 	if err != nil {
 		return nil, fmt.Errorf("points: %w", err)
 	}
@@ -50,7 +54,11 @@ func AgeBoxes(ctx context.Context, db DB, src Source, q Query) ([]AgeBox, error)
 		FROM (SELECT %s AS age, %s AS price FROM %s WHERE %s) s
 		WHERE age BETWEEN 0 AND 40
 		GROUP BY age ORDER BY age`, src.Age, src.Columns.Price, src.From, src.where(q))
-	rows, err := db.Query(ctx, sql, pgx.NamedArgs(q.Args))
+	args, err := src.args(q)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := db.Query(ctx, sql, args)
 	if err != nil {
 		return nil, fmt.Errorf("age boxes: %w", err)
 	}
@@ -90,7 +98,11 @@ func PriceHistogram(ctx context.Context, db DB, src Source, q Query, buckets int
 		FROM s, b
 		WHERE s.price BETWEEN b.lo AND b.hi
 		GROUP BY 1, 2, 3 ORDER BY 1`, c.Price, c.Seller, src.From, src.where(q), n)
-	rows, err := db.Query(ctx, sql, pgx.NamedArgs(q.Args))
+	args, err := src.args(q)
+	if err != nil {
+		return Histogram{}, err
+	}
+	rows, err := db.Query(ctx, sql, args)
 	if err != nil {
 		return Histogram{}, fmt.Errorf("histogram: %w", err)
 	}

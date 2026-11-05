@@ -44,6 +44,66 @@ func TestParseRequest(t *testing.T) {
 	}
 }
 
+func TestParseAsOf(t *testing.T) {
+	for in, want := range map[string]time.Time{
+		"at=2026-11-05T12:30":          time.Date(2026, 11, 5, 12, 30, 0, 0, time.Local),
+		"at=2026-11-05":                time.Date(2026, 11, 5, 0, 0, 0, 0, time.Local), // поле без времени — начало дня
+		"src=live&at=%202026-11-05%20": time.Date(2026, 11, 5, 0, 0, 0, 0, time.Local),
+		"at=":                          {},
+	} {
+		q, _ := url.ParseQuery(in)
+		r, err := ParseRequest(q)
+		if err != nil || !r.AsOf.Equal(want) {
+			t.Errorf("ParseRequest(%s): AsOf = %v, %v; want %v", in, r.AsOf, err, want)
+		}
+	}
+	for _, bad := range []string{"at=вчера", "at=05.11.2026", "at=2026-11-05T25:00", "src=archive&at=2026-11-05T12:00"} {
+		q, _ := url.ParseQuery(bad)
+		if _, err := ParseRequest(q); err == nil {
+			t.Errorf("ParseRequest(%s): want error", bad)
+		}
+	}
+	// момент сохраняется в адресе и разбирается обратно в тот же
+	r := Request{Source: SourceLive, AsOf: time.Date(2026, 11, 5, 9, 15, 0, 0, time.Local)}
+	back, _ := url.ParseQuery(r.Encode())
+	if rb, err := ParseRequest(back); err != nil || !rb.AsOf.Equal(r.AsOf) {
+		t.Errorf("round trip %s: %v, %v", r.Encode(), rb.AsOf, err)
+	}
+}
+
+func TestCSVURL(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://auto.drom.ru/kazan/lada/vesta/1.html": "https://auto.drom.ru/kazan/lada/vesta/1.html",
+		`=HYPERLINK("https://evil.example","x")`:       "",
+		"javascript:alert(1)":                          "",
+	} {
+		if got := csvURL(in); got != want {
+			t.Errorf("csvURL(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestExportName(t *testing.T) {
+	for _, tc := range []struct {
+		r    Request
+		want string
+	}{
+		{Request{Source: SourceArchive, Filter: explorer.Filter{Brand: "toyota", Model: "camry"}}, "liquidrive-toyota-camry-archive.csv"},
+		{Request{Source: SourceLive, Filter: explorer.Filter{Brand: "lada", Model: "vesta"}}, "liquidrive-lada-vesta.csv"},
+		{Request{Source: SourceLive, AsOf: time.Date(2026, 11, 5, 9, 30, 0, 0, time.Local), Filter: explorer.Filter{Brand: "lada", Model: "vesta"}},
+			"liquidrive-lada-vesta-2026-11-05-0930.csv"},
+		{Request{Filter: explorer.Filter{Brand: `x"; filename="evil.exe`, Model: "Лада"}}, "liquidrive-xfilenameevilexe.csv"},
+	} {
+		if got := exportName(tc.r); got != tc.want {
+			t.Errorf("exportName = %q, want %q", got, tc.want)
+		}
+	}
+	v := 1.6
+	if got := optFloat(&v, 1); got != "1,6" {
+		t.Errorf("optFloat(1.6) = %q, want 1,6", got)
+	}
+}
+
 func TestEncodeCanonical(t *testing.T) {
 	a, _ := url.ParseQuery("seller=dealer&seller=private&region=77&region=50&model=lada/vesta&src=live&year_from=2019")
 	b, _ := url.ParseQuery("src=live&year_from=2019&region=50&region=77&model=lada/vesta&seller=private&seller=dealer")

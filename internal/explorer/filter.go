@@ -74,7 +74,7 @@ var LiveColumns = Columns{
 type Query struct {
 	Where   string         // условия через AND, без слова WHERE
 	OrderBy string         // без слов ORDER BY
-	Args    map[string]any // значения для именованных параметров (@name) в Where
+	Args    map[string]any // значения для именованных параметров (@name) в Where; префикс src_ занят источником
 }
 
 // LiveAsOfColumns — живые объявления на момент T: listing l и интервал состояния listing_state s.

@@ -3,11 +3,25 @@ package web
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/rypleshhh/liquidrive/internal/explorer"
 )
+
+// loadLiveSince — начало живого сбора: раньше этого момента «рынка на дату» нет. Нулевое — данных
+// ещё нет. Читается один раз: начало сбора не сдвигается.
+func loadLiveSince(ctx context.Context, db explorer.DB) (time.Time, error) {
+	var since *time.Time
+	if err := db.QueryRow(ctx, `SELECT min(first_seen_at) FROM listing`).Scan(&since); err != nil {
+		return time.Time{}, fmt.Errorf("live since: %w", err)
+	}
+	if since == nil {
+		return time.Time{}, nil
+	}
+	return *since, nil
+}
 
 // loadModels — все «марка/модель» архива и живых данных для подсказки в поле модели.
 //

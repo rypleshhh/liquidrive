@@ -24,6 +24,36 @@ type Source struct {
 	Date    string // дата для таблицы: публикация в архиве, первое появление у живых
 	Age     string // возраст машины в годах: на момент публикации в архиве, на сегодня у живых
 	Columns Columns
+	Args    map[string]any // значения параметров из Base и Age; имена начинаются с src_
+}
+
+// LiveAsOf — живые объявления, активные в момент at: «рынок на дату». Цена и пробег берутся
+// из интервала состояния, действовавшего в этот момент.
+func LiveAsOf(at time.Time) Source {
+	return Source{
+		From: "listing l JOIN listing_state s ON s.listing_id = l.id",
+		Base: "s.valid_during @> @src_at::timestamptz AND s.status = 'active'",
+		URL:  "l.url", Key: "l.external_id", Date: "l.first_seen_at",
+		Age:     "(extract(year FROM @src_at::timestamptz)::int - l.year)",
+		Columns: LiveAsOfColumns,
+		Args:    map[string]any{"src_at": at},
+	}
+}
+
+// args объединяет параметры источника и выборки. Совпадение имён — ошибка: иначе одно
+// значение молча подменило бы другое.
+func (s Source) args(q Query) (pgx.NamedArgs, error) {
+	out := make(pgx.NamedArgs, len(s.Args)+len(q.Args))
+	for k, v := range s.Args {
+		out[k] = v
+	}
+	for k, v := range q.Args {
+		if _, dup := out[k]; dup {
+			return nil, fmt.Errorf("query parameter %q clashes with the source parameter", k)
+		}
+		out[k] = v
+	}
+	return out, nil
 }
 
 // Archive — архив Drom 2007–2025.
@@ -66,9 +96,13 @@ func Summarize(ctx context.Context, db DB, src Source, q Query) (Summary, error)
 		coalesce(percentile_cont(ARRAY[0.1, 0.25, 0.5, 0.75, 0.9]) WITHIN GROUP (ORDER BY %[1]s), '{0,0,0,0,0}'),
 		coalesce(avg(%[1]s), 0)::float8, coalesce(min(%[1]s), 0), coalesce(max(%[1]s), 0)
 		FROM %[2]s WHERE %[3]s`, c.Price, src.From, src.where(q))
+	args, err := src.args(q)
+	if err != nil {
+		return Summary{}, err
+	}
 	var s Summary
 	var qs []float64
-	if err := db.QueryRow(ctx, sql, pgx.NamedArgs(q.Args)).Scan(&s.Count, &qs, &s.Mean, &s.Min, &s.Max); err != nil {
+	if err := db.QueryRow(ctx, sql, args).Scan(&s.Count, &qs, &s.Mean, &s.Min, &s.Max); err != nil {
 		return Summary{}, fmt.Errorf("summary: %w", err)
 	}
 	copy(s.Quantiles[:], qs)
@@ -95,23 +129,44 @@ type Row struct {
 
 // Listings возвращает первые limit объявлений выборки в порядке q.OrderBy.
 func Listings(ctx context.Context, db DB, src Source, q Query, limit int) ([]Row, error) {
+	var out []Row
+	err := EachListing(ctx, db, src, q, limit, func(r Row) error {
+		out = append(out, r)
+		return nil
+	})
+	return out, err
+}
+
+// EachListing передаёт объявления выборки в fn по одному, не собирая их в памяти: так
+// выгружается CSV на десятки тысяч строк.
+func EachListing(ctx context.Context, db DB, src Source, q Query, limit int, fn func(Row) error) error {
 	c := src.Columns
 	sql := fmt.Sprintf(`SELECT %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::float8, %s::float8, %s, %s
 		FROM %s WHERE %s ORDER BY %s LIMIT %s`,
 		src.URL, src.Key, c.Year, c.Price, c.Mileage, c.Region, c.Transmission, c.Fuel, c.Drive, c.Body,
 		c.Engine, c.Power, c.Seller, src.Date, src.From, src.where(q), q.OrderBy, strconv.Itoa(limit))
-	rows, err := db.Query(ctx, sql, pgx.NamedArgs(q.Args))
+	args, err := src.args(q)
 	if err != nil {
-		return nil, fmt.Errorf("listings: %w", err)
+		return err
 	}
-	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Row, error) {
+	rows, err := db.Query(ctx, sql, args)
+	if err != nil {
+		return fmt.Errorf("listings: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
 		var x Row
-		err := r.Scan(&x.URL, &x.ExternalID, &x.Year, &x.PriceRub, &x.MileageKm, &x.RegionCode, &x.Transmission, &x.Fuel,
-			&x.Drive, &x.Body, &x.EngineVolume, &x.PowerHP, &x.Seller, &x.Date)
-		return x, err
-	})
-	if err != nil {
-		return nil, fmt.Errorf("listings: %w", err)
+		err := rows.Scan(&x.URL, &x.ExternalID, &x.Year, &x.PriceRub, &x.MileageKm, &x.RegionCode, &x.Transmission,
+			&x.Fuel, &x.Drive, &x.Body, &x.EngineVolume, &x.PowerHP, &x.Seller, &x.Date)
+		if err != nil {
+			return fmt.Errorf("listings: %w", err)
+		}
+		if err := fn(x); err != nil {
+			return err
+		}
 	}
-	return out, nil
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("listings: %w", err)
+	}
+	return nil
 }

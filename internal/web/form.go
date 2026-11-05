@@ -23,8 +23,12 @@ const (
 // Request — выборка Explorer, как она записана в адресе страницы.
 type Request struct {
 	Source Source
+	AsOf   time.Time // «рынок на дату» для живых данных; нулевое — сейчас
 	Filter explorer.Filter
 }
+
+// asOfLayout — формат поля datetime-local; время местное.
+const asOfLayout = "2006-01-02T15:04"
 
 // ParseRequest разбирает параметры адреса. Проверяет только синтаксис: числа, даты, источник.
 // Допустимость значений (коробки, регионы, диапазоны) проверяет построитель условий.
@@ -36,6 +40,18 @@ func ParseRequest(q url.Values) (Request, error) {
 		r.Source = s
 	default:
 		return r, fmt.Errorf("источник %q: должен быть live или archive", s)
+	}
+	if s := strings.TrimSpace(q.Get("at")); s != "" {
+		at, err := time.ParseInLocation(asOfLayout, s, time.Local)
+		if err != nil {
+			if at, err = time.ParseInLocation(time.DateOnly, s, time.Local); err != nil {
+				return r, fmt.Errorf("момент %q: нужна дата и время, например 2026-11-05T12:00", s)
+			}
+		}
+		if r.Source != SourceLive {
+			return r, fmt.Errorf("рынок на дату есть только у живых данных: в архиве у объявления одна запись без даты исчезновения")
+		}
+		r.AsOf = at
 	}
 	f := &r.Filter
 	if m := strings.TrimSpace(q.Get("model")); m != "" {
@@ -110,6 +126,9 @@ func ParseRequest(q url.Values) (Request, error) {
 func (r Request) Encode() string {
 	q := url.Values{}
 	q.Set("src", string(r.Source))
+	if !r.AsOf.IsZero() {
+		q.Set("at", r.AsOf.In(time.Local).Format(asOfLayout))
+	}
 	f := r.Filter
 	if f.Brand != "" || f.Model != "" {
 		q.Set("model", f.Brand+"/"+f.Model)
