@@ -90,6 +90,11 @@ func TestExplorerHTTP(t *testing.T) {
 		t.Errorf("bad filter must render an error block:\n%s", body)
 	}
 
+	_, _, body = get("/explorer/charts?src=archive&model=toyota/camry")
+	if strings.Count(body, `class="chart" data-option=`) != 3 || !strings.Contains(body, "&#34;boxplot&#34;") {
+		t.Errorf("charts: want 3 charts with a boxplot: %.500s", body)
+	}
+
 	if code, _, _ := get("/static/vendor/nope.js"); code != 404 {
 		t.Errorf("unknown static: %d, want 404", code)
 	}

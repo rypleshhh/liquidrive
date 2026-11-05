@@ -12,3 +12,5 @@ table.listings td, table.listings th, table.summary td, table.summary th { paddi
 td.num { text-align: right; white-space: nowrap; }
 .error { color: var(--pico-del-color); }
 .htmx-request [aria-busy], [aria-busy].htmx-request { opacity: 1; }
+.chart { height: 340px; width: 100%; }
+figure figcaption { font-weight: 600; margin-bottom: 0.25rem; }

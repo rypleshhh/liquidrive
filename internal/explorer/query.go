@@ -21,17 +21,20 @@ type Source struct {
 	Base    string // условие, которое действует всегда; пусто — нет
 	URL     string // адрес объявления
 	Date    string // дата для таблицы: публикация в архиве, первое появление у живых
+	Age     string // возраст машины в годах: на момент публикации в архиве, на сегодня у живых
 	Columns Columns
 }
 
 // Archive — архив Drom 2007–2025.
 var Archive = Source{
-	From: "archive.drom_listing a", URL: "a.url", Date: "a.published_on::timestamptz", Columns: ArchiveColumns,
+	From: "archive.drom_listing a", URL: "a.url", Date: "a.published_on::timestamptz",
+	Age: "(extract(year FROM a.published_on)::int - a.year)", Columns: ArchiveColumns,
 }
 
 // Live — живые объявления, активные сейчас.
 var Live = Source{
-	From: "listing l", Base: "l.status = 'active'", URL: "l.url", Date: "l.first_seen_at", Columns: LiveColumns,
+	From: "listing l", Base: "l.status = 'active'", URL: "l.url", Date: "l.first_seen_at",
+	Age: "(extract(year FROM now())::int - l.year)", Columns: LiveColumns,
 }
 
 func (s Source) where(q Query) string {

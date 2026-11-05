@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/a-h/templ"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/rypleshhh/liquidrive/internal/explorer"
 )
@@ -18,6 +19,12 @@ type BuildFunc func(explorer.Columns, explorer.Filter) (explorer.Query, error)
 
 // tableLimit — сколько объявлений показывать в таблице.
 const tableLimit = 200
+
+// Объём графиков: точек на диаграмме рассеяния и корзин гистограммы.
+const (
+	chartPoints      = 3000
+	histogramBuckets = 30
+)
 
 // queryTimeout — предел одного блока; тяжёлый запрос не должен держать соединение пула.
 const queryTimeout = 10 * time.Second
@@ -55,6 +62,7 @@ func New(ctx context.Context, db explorer.DB, build BuildFunc, log *slog.Logger)
 	mux.HandleFunc("GET /explorer", s.explorer)
 	mux.HandleFunc("GET /explorer/summary", s.summary)
 	mux.HandleFunc("GET /explorer/table", s.table)
+	mux.HandleFunc("GET /explorer/charts", s.charts)
 
 	// POST-запросы появятся с расчётами; защита от CSRF по Sec-Fetch-Site/Origin, без токенов.
 	return securityHeaders(http.NewCrossOriginProtection().Handler(mux)), nil
@@ -111,6 +119,35 @@ func (s *server) table(w http.ResponseWriter, r *http.Request) {
 		dateLabel = "Опубликовано"
 	}
 	s.render(w, r, tableBlock(rows, tableLimit, dateLabel))
+}
+
+// charts — три запроса для графиков идут параллельно, каждый на своём соединении пула.
+func (s *server) charts(w http.ResponseWriter, r *http.Request) {
+	src, q, ok := s.prepare(w, r)
+	if !ok {
+		return
+	}
+	g, ctx := errgroup.WithContext(r.Context())
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
+	defer cancel()
+	var (
+		points []explorer.Point
+		boxes  []explorer.AgeBox
+		hist   explorer.Histogram
+	)
+	g.Go(func() (err error) { points, err = explorer.Points(ctx, s.db, src, q, chartPoints); return err })
+	g.Go(func() (err error) { boxes, err = explorer.AgeBoxes(ctx, s.db, src, q); return err })
+	g.Go(func() (err error) {
+		hist, err = explorer.PriceHistogram(ctx, s.db, src, q, histogramBuckets)
+		return err
+	})
+	if err := g.Wait(); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	s.render(w, r, chartsBlock(chartSet{
+		Scatter: scatterChart(points), Age: ageChart(boxes), Histogram: histogramChart(hist),
+	}))
 }
 
 // prepare разбирает выборку блока и собирает условия. Ошибку пользователя показывает в блоке.

@@ -16,6 +16,8 @@ templ layout(title string, a assets) {
 			<link rel="stylesheet" href={ a.URL("vendor/pico.min.css") }/>
 			<link rel="stylesheet" href={ a.URL("app.css") }/>
 			<script src={ a.URL("vendor/htmx.min.js") } defer></script>
+			<script src={ a.URL("vendor/echarts.min.js") } defer></script>
+			<script src={ a.URL("app.js") } defer></script>
 		</head>
 		<body>
 			<header class="container-fluid">
@@ -121,6 +123,9 @@ templ results(query, err string) {
 			<div hx-get={ "/explorer/summary?" + query } hx-trigger="load" hx-swap="outerHTML">
 				<p aria-busy="true">Считаю сводку…</p>
 			</div>
+			<div hx-get={ "/explorer/charts?" + query } hx-trigger="load" hx-swap="outerHTML">
+				<p aria-busy="true">Строю графики…</p>
+			</div>
 			<div hx-get={ "/explorer/table?" + query } hx-trigger="load" hx-swap="outerHTML">
 				<p aria-busy="true">Загружаю объявления…</p>
 			</div>
@@ -187,6 +192,25 @@ templ tableBlock(rows []explorer.Row, limit int, dateLabel string) {
 				<p><small>Показаны первые { count(int64(limit)) } объявлений в выбранном порядке.</small></p>
 			}
 		}
+	</article>
+}
+
+templ chartsBlock(c chartSet) {
+	<article id="charts">
+		<div class="grid">
+			<figure>
+				<figcaption>Цена и пробег</figcaption>
+				<div class="chart" data-option={ c.Scatter }></div>
+			</figure>
+			<figure>
+				<figcaption>Цена по возрасту машины</figcaption>
+				<div class="chart" data-option={ c.Age }></div>
+			</figure>
+		</div>
+		<figure>
+			<figcaption>Распределение цены</figcaption>
+			<div class="chart" data-option={ c.Histogram }></div>
+		</figure>
 	</article>
 }
 
