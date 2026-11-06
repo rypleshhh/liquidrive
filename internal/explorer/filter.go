@@ -25,7 +25,7 @@ type Filter struct {
 	Bodies        []vehicle.Body
 	Sellers       []vehicle.Seller
 
-	PublishedFrom, PublishedTo time.Time // дата публикации; есть только у архива
+	PublishedFrom, PublishedTo time.Time // дата публикации на Drom; у живых — из карточки, у ~0,1 % её нет
 
 	// По умолчанию из выборки исключаются новые машины у дилеров, машины за границей
 	// и строки архива, где авторы датасета достроили коробку, топливо, привод, объём или мощность
@@ -69,8 +69,9 @@ var LiveColumns = Columns{
 	Brand: "l.brand_slug", Model: "l.model_slug", Year: "l.year", Mileage: "l.mileage_km",
 	Price: "l.price_rub", Engine: "l.engine_volume_l", Power: "l.power_hp", Region: "l.region_code",
 	Transmission: "l.transmission", Fuel: "l.fuel", Drive: "l.drive", Body: "l.body", Seller: "l.seller",
-	New:    "l.is_new",
-	Abroad: "l.location_country_id IS NOT NULL",
+	Published: "l.published_on",
+	New:       "l.is_new",
+	Abroad:    "l.location_country_id IS NOT NULL",
 }
 
 // Query — условия выборки для подстановки в запрос.
