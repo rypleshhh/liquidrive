@@ -1,0 +1,10 @@
+apiVersion: 1
+
+providers:
+  - name: liquidrive
+    folder: Liquidrive
+    type: file
+    # правки из интерфейса не сохраняются: дашборд меняется в JSON-файле
+    allowUiUpdates: false
+    options:
+      path: /etc/grafana/dashboards

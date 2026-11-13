@@ -1,0 +1,153 @@
+# Стек Liquidrive. Один файл для локальной репетиции в WSL и для VPS.
+# Команды выполняются из этой папки:
+#   docker compose up -d                          база, миграции, worker
+#   docker compose --profile monitoring up -d     то же плюс Prometheus и Grafana
+# Секреты лежат в deploy/.env (образец — .env.example), в git он не попадает.
+#
+# Память рассчитана на VPS с 2 ГБ: около 300 МБ занимают система и Docker,
+# остальное делят база и worker. cpuset сажает контейнеры на два ядра, как на VPS.
+
+name: liquidrive
+
+x-logging: &logging
+  # формат local сжимает и ротирует логи: без него они растут, пока не кончится диск
+  driver: local
+  options:
+    max-size: 10m
+    max-file: "3"
+
+x-app: &app
+  image: liquidrive:latest
+  build:
+    context: ..
+    args:
+      GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
+  cpuset: "0-1"
+  logging: *logging
+
+x-app-env: &app-env
+  DATABASE_URL: postgres://liquidrive@db:5432/liquidrive?sslmode=disable
+  PGPASSWORD: ${APP_DB_PASSWORD:?задай APP_DB_PASSWORD в deploy/.env}
+  TZ: Europe/Moscow
+
+services:
+  db:
+    image: postgres:18.7
+    restart: unless-stopped
+    cpuset: "0-1"
+    mem_limit: 1100m
+    shm_size: 256m
+    logging: *logging
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?задай POSTGRES_PASSWORD в deploy/.env}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?задай APP_DB_PASSWORD в deploy/.env}
+      # как у локальной базы в Windows: UTF-8, встроенный провайдер локали C.UTF-8
+      POSTGRES_INITDB_ARGS: --encoding=UTF8 --locale=C --locale-provider=builtin --builtin-locale=C.UTF-8
+      TZ: Europe/Moscow
+    command:
+      - postgres
+      - -c
+      - shared_buffers=512MB
+      - -c
+      - effective_cache_size=1GB
+      - -c
+      - work_mem=16MB
+      - -c
+      - maintenance_work_mem=128MB
+      - -c
+      - max_connections=20
+      - -c
+      - max_wal_size=1GB
+      - -c
+      - max_parallel_workers_per_gather=1
+      - -c
+      - random_page_cost=1.1
+      # статистика по запросам: какие запросы съедают время
+      - -c
+      - shared_preload_libraries=pg_stat_statements
+    volumes:
+      - pgdata:/var/lib/postgresql
+      # скрипты выполняются один раз, когда том ещё пустой
+      - ./initdb:/docker-entrypoint-initdb.d:ro
+    ports:
+      # только localhost: 15432, потому что 5432 в Windows занят локальной базой
+      - 127.0.0.1:15432:5432
+    healthcheck:
+      # проверка по TCP: при первом запуске образ поднимает временный сервер только на сокете,
+      # и проверка по сокету объявила бы базу готовой раньше времени
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  migrate:
+    <<: *app
+    command: ["migrate"]
+    restart: "no"
+    mem_limit: 128m
+    environment: *app-env
+    depends_on:
+      db:
+        condition: service_healthy
+
+  worker:
+    <<: *app
+    command: ["worker"]
+    restart: unless-stopped
+    mem_limit: 256m
+    stop_grace_period: 30s
+    environment:
+      <<: *app-env
+      METRICS_ADDR: :9090
+      # Go не видит лимит контейнера сам: GOMEMLIMIT заставляет сборщик мусора работать
+      # чаще, не доводя процесс до 256 МБ, при которых его убьёт ядро
+      GOMEMLIMIT: 200MiB
+      # пустые значения — значения по умолчанию из кода
+      DROM_SEGMENTS: ${DROM_SEGMENTS:-}
+      DROM_REQUEST_INTERVAL: ${DROM_REQUEST_INTERVAL:-}
+      CRAWL_INTERVAL: ${CRAWL_INTERVAL:-}
+      CRAWL_STALE_AFTER: ${CRAWL_STALE_AFTER:-}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    profiles: [monitoring]
+    restart: unless-stopped
+    mem_limit: 256m
+    logging: *logging
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=30d
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus:/prometheus
+    ports:
+      - 127.0.0.1:9091:9090
+
+  grafana:
+    image: grafana/grafana:13.3.1
+    profiles: [monitoring]
+    restart: unless-stopped
+    # на старте занимает около 200 МБ
+    mem_limit: 512m
+    logging: *logging
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?задай GRAFANA_ADMIN_PASSWORD в deploy/.env}
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    volumes:
+      # источник данных и дашборды — из файлов в git, а не из кликов в интерфейсе
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/etc/grafana/dashboards:ro
+      - grafana:/var/lib/grafana
+    ports:
+      - 127.0.0.1:3000:3000
+
+volumes:
+  pgdata:
+  prometheus:
+  grafana:
