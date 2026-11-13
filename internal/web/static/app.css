@@ -1,0 +1,25 @@
+/* Плотнее, чем Pico по умолчанию: фильтры и таблицы должны помещаться на экран. */
+:root {
+  --pico-font-size: 87.5%;
+  --pico-spacing: 0.75rem;
+  --pico-form-element-spacing-vertical: 0.4rem;
+  --pico-form-element-spacing-horizontal: 0.6rem;
+}
+fieldset legend { font-weight: 600; }
+fieldset label { margin-bottom: 0.15rem; }
+.range input { min-width: 0; }
+table.listings td, table.listings th, table.summary td, table.summary th { padding: 0.3rem 0.5rem; }
+td.num { text-align: right; white-space: nowrap; }
+.error { color: var(--pico-del-color); }
+.htmx-request [aria-busy], [aria-busy].htmx-request { opacity: 1; }
+.chart { height: 340px; width: 100%; }
+figure figcaption { font-weight: 600; margin-bottom: 0.25rem; }
+.description { white-space: pre-line; }
+dl dt { font-weight: 600; } dl dd { margin-bottom: 0.4rem; }
+
+/* Расчёт: кнопки в строках таблицы — маленькие формы в одну строку. */
+form.inline { display: inline; margin: 0 0 0 0.5rem; }
+form.inline button { width: auto; margin: 0; padding: 0.1rem 0.5rem; font-size: 0.8rem; }
+.estimate { font-size: 2rem; margin-bottom: 0.25rem; }
+table.adjustments td { padding: 0.25rem 0.5rem; }
+.calc-create { margin-bottom: var(--pico-spacing); }

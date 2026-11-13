@@ -1,5 +1,10 @@
 package vehicle
 
+import (
+	"slices"
+	"strings"
+)
+
 // Коды регионов Drom (`auto.drom.ru/region{код}/`). Совпадают с автомобильными кодами регионов,
 // кроме Крыма: у Drom это 102, Севастополь входит в него (проверено 2026-11-05).
 var regionNames = map[int16]string{
@@ -77,4 +82,20 @@ func RegionByName(name string) (code int16, abroad, ok bool) {
 func RegionName(code int16) (string, bool) {
 	name, ok := regionNames[code]
 	return name, ok
+}
+
+// Region — регион Drom.
+type Region struct {
+	Code int16
+	Name string
+}
+
+// Regions — все регионы России в порядке названий.
+func Regions() []Region {
+	out := make([]Region, 0, len(regionNames))
+	for code, name := range regionNames {
+		out = append(out, Region{Code: code, Name: name})
+	}
+	slices.SortFunc(out, func(a, b Region) int { return strings.Compare(a.Name, b.Name) })
+	return out
 }
