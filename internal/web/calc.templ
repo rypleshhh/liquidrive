@@ -1,0 +1,165 @@
+package web
+
+import (
+	"strconv"
+
+	"github.com/rypleshhh/liquidrive/internal/store"
+)
+
+templ calcListPage(rows []store.Calculation, a assets) {
+	@layout("Расчёты", a) {
+		<h2>Расчёты</h2>
+		if len(rows) == 0 {
+			<p>Расчётов пока нет. Расчёт создаётся из выборки в <a href="/explorer">Explorer</a>.</p>
+		} else {
+			<div class="overflow-auto">
+				<table class="striped">
+					<thead>
+						<tr>
+							<th>Название</th><th>Данные</th><th>Аналогов</th><th>Медиана</th><th>Оценка</th><th>Изменён</th>
+						</tr>
+					</thead>
+					<tbody>
+						for _, c := range rows {
+							<tr>
+								<td><a href={ templ.SafeURL(calcPath(c.ID, "")) }>{ c.Name }</a></td>
+								<td>{ calcSourceLabel(c.Query) }</td>
+								<td class="num">{ count(c.Analogs) }</td>
+								<td class="num">{ ptrRub(c.MedianRub) }</td>
+								<td class="num"><strong>{ ptrRub(c.EstimateRub) }</strong></td>
+								<td>{ localTime(c.UpdatedAt) }</td>
+							</tr>
+						}
+					</tbody>
+				</table>
+			</div>
+		}
+	}
+}
+
+templ calcPage(v calcView, a assets) {
+	@layout(v.name, a) {
+		<hgroup>
+			<h2>{ v.name }</h2>
+			<p>
+				{ calcSourceLabel(v.query) } · создан { localTime(v.created) } ·
+				<a href={ templ.SafeURL("/explorer?" + v.query) }>выборка в Explorer</a>
+			</p>
+		</hgroup>
+		@calcBody(v)
+		<form method="post" action={ templ.SafeURL(calcPath(v.id, "delete")) }>
+			<button type="submit" class="secondary outline">Удалить расчёт</button>
+		</form>
+	}
+}
+
+// calcBody — всё, что меняется от исключений и поправок; POST-запросы HTMX заменяют его целиком.
+templ calcBody(v calcView) {
+	<section id="calc">
+		if v.err != "" {
+			<p class="error">{ v.err }</p>
+		} else {
+			<div class="grid">
+				<article>
+					<header>Оценка</header>
+					if v.estimate != nil {
+						<p class="estimate"><strong>{ rub(*v.estimate) }</strong></p>
+						<p><small>{ estimateFormula(v) }</small></p>
+					} else {
+						<p>{ v.noEstimate }</p>
+					}
+				</article>
+				<article>
+					<header>Поправки</header>
+					if len(v.adjustments) > 0 {
+						<table class="adjustments">
+							<tbody>
+								for _, adj := range v.adjustments {
+									<tr>
+										<td>{ adj.Name }</td>
+										<td class="num">{ adjustmentValue(adj) }</td>
+										<td>
+											@calcButton(v.id, "adjustments/"+strconv.FormatInt(adj.ID, 10)+"/delete", "", "", "удалить")
+										</td>
+									</tr>
+								}
+							</tbody>
+						</table>
+					}
+					<form method="post" action={ templ.SafeURL(calcPath(v.id, "adjustments")) }
+						hx-post={ calcPath(v.id, "adjustments") } hx-target="#calc" hx-swap="outerHTML">
+						<fieldset role="group">
+							<input name="name" placeholder="Например, нужна покраска" aria-label="Название поправки" required/>
+							<input name="value" placeholder="−5" inputmode="decimal" aria-label="Величина" required/>
+							<select name="kind" aria-label="Единица">
+								<option value="pct">%</option>
+								<option value="rub">₽</option>
+							</select>
+							<button type="submit">Добавить</button>
+						</fieldset>
+					</form>
+					if v.formErr != "" {
+						<p class="error">{ v.formErr }</p>
+					}
+				</article>
+			</div>
+			@summaryBlock(v.summary)
+			<article id="analogs">
+				<header>Аналоги: { count(v.summary.Count) }</header>
+				if len(v.analogs) > 0 {
+					<div class="overflow-auto">
+						<table class="listings striped">
+							@listingHead(dateLabel(v.req.Source == SourceArchive))
+							<tbody>
+								for _, r := range v.analogs {
+									<tr>
+										@listingCells(r)
+										<td>
+											@listingLinks(r)
+											@calcButton(v.id, "exclude", "key", r.ID, "исключить")
+										</td>
+									</tr>
+								}
+							</tbody>
+						</table>
+					</div>
+					if len(v.analogs) == tableLimit {
+						<p><small>Показаны первые { count(int64(tableLimit)) } аналогов в порядке выборки; сводка и оценка — по всем.</small></p>
+					}
+				}
+			</article>
+			if v.nExcluded > 0 {
+				<article id="excluded">
+					<header>Исключены: { count(int64(v.nExcluded)) }</header>
+					<div class="overflow-auto">
+						<table class="listings striped">
+							@listingHead(dateLabel(v.req.Source == SourceArchive))
+							<tbody>
+								for _, r := range v.excluded {
+									<tr>
+										@listingCells(r)
+										<td>
+											@listingLinks(r)
+											@calcButton(v.id, "include", "key", r.ID, "вернуть")
+										</td>
+									</tr>
+								}
+							</tbody>
+						</table>
+					</div>
+				</article>
+			}
+		}
+	</section>
+}
+
+// calcButton — маленькая форма с одной кнопкой: работает и без JavaScript, с HTMX заменяет #calc.
+templ calcButton(id int64, action, field, value, text string) {
+	<form class="inline" method="post" action={ templ.SafeURL(calcPath(id, action)) }
+		hx-post={ calcPath(id, action) } hx-target="#calc" hx-swap="outerHTML">
+		if field != "" {
+			<input type="hidden" name={ field } value={ value }/>
+		}
+		<button type="submit" class="secondary outline">{ text }</button>
+	</form>
+}

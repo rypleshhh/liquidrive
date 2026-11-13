@@ -1,0 +1,254 @@
+package web
+
+import (
+	"github.com/rypleshhh/liquidrive/internal/explorer"
+	"github.com/rypleshhh/liquidrive/internal/vehicle"
+)
+
+templ layout(title string, a assets) {
+	<!DOCTYPE html>
+	<html lang="ru">
+		<head>
+			<meta charset="utf-8"/>
+			<meta name="viewport" content="width=device-width, initial-scale=1"/>
+			<meta name="htmx-config" content='{"includeIndicatorStyles":false}'/>
+			<title>{ title } · Liquidrive</title>
+			<link rel="stylesheet" href={ a.URL("vendor/pico.min.css") }/>
+			<link rel="stylesheet" href={ a.URL("app.css") }/>
+			<script src={ a.URL("vendor/htmx.min.js") } defer></script>
+			<script src={ a.URL("vendor/echarts.min.js") } defer></script>
+			<script src={ a.URL("app.js") } defer></script>
+		</head>
+		<body>
+			<header class="container-fluid">
+				<nav>
+					<ul><li><strong>Liquidrive</strong></li></ul>
+					<ul>
+						<li><a href="/explorer">Explorer</a></li>
+						<li><a href="/calc">Расчёты</a></li>
+					</ul>
+				</nav>
+			</header>
+			<main class="container-fluid">
+				{ children... }
+			</main>
+		</body>
+	</html>
+}
+
+// explorerPage — страница выборки: форма фильтров и блоки результатов.
+templ explorerPage(p page) {
+	@layout("Explorer", p.assets) {
+		<form id="filters" hx-get="/explorer" hx-target="#results" hx-swap="outerHTML" hx-push-url="true">
+			<div class="grid">
+				<fieldset>
+					<legend>Источник</legend>
+					<label><input type="radio" name="src" value="live" checked?={ p.req.Source == SourceLive }/> живые объявления</label>
+					<label><input type="radio" name="src" value="archive" checked?={ p.req.Source == SourceArchive }/> архив 2007–2025</label>
+					<label>
+						Рынок на момент <small>(живые; пусто — сейчас)</small>
+						<input type="datetime-local" name="at" value={ asOfValue(p.req) }/>
+					</label>
+				</fieldset>
+				<label>
+					Модель
+					<input name="model" list="models" placeholder="lada/vesta" value={ modelValue(p.req.Filter) } required/>
+					<datalist id="models">
+						for _, m := range p.models {
+							<option value={ m }></option>
+						}
+					</datalist>
+				</label>
+				<label>
+					Сортировка
+					<select name="sort">
+						for _, s := range sortOptions {
+							<option value={ s.value } selected?={ p.req.Filter.Sort == s.value }>{ s.label }</option>
+						}
+					</select>
+				</label>
+			</div>
+			<div class="grid">
+				@rangeInput("Год", "year_from", "year_to", num(p.req.Filter.YearFrom), num(p.req.Filter.YearTo))
+				@rangeInput("Пробег, км", "mileage_from", "mileage_to", num(p.req.Filter.MileageFrom), num(p.req.Filter.MileageTo))
+				@rangeInput("Цена, ₽", "price_from", "price_to", num(p.req.Filter.PriceFrom), num(p.req.Filter.PriceTo))
+				@rangeInput("Объём, л", "engine_from", "engine_to", float(p.req.Filter.EngineFrom), float(p.req.Filter.EngineTo))
+				@rangeInput("Мощность, л.с.", "power_from", "power_to", num(p.req.Filter.PowerFrom), num(p.req.Filter.PowerTo))
+			</div>
+			<div class="grid">
+				@checkboxes("Коробка", "transmission", transmissionLabels, asStrings(p.req.Filter.Transmissions))
+				@checkboxes("Топливо", "fuel", fuelLabels, asStrings(p.req.Filter.Fuels))
+				@checkboxes("Привод", "drive", driveLabels, asStrings(p.req.Filter.Drives))
+				@checkboxes("Продавец", "seller", sellerLabels, asStrings(p.req.Filter.Sellers))
+			</div>
+			<div class="grid">
+				@checkboxes("Кузов", "body", bodyLabels, asStrings(p.req.Filter.Bodies))
+				<label>
+					Регионы
+					<select name="region" multiple size="6">
+						for _, r := range vehicle.Regions() {
+							<option value={ num(r.Code) } selected?={ hasRegion(p.req.Filter.Regions, r.Code) }>{ r.Name }</option>
+						}
+					</select>
+				</label>
+				<fieldset>
+					<legend>Включить в выборку</legend>
+					<label><input type="checkbox" name="new" value="1" checked?={ p.req.Filter.IncludeNew }/> новые машины у дилеров</label>
+					<label><input type="checkbox" name="abroad" value="1" checked?={ p.req.Filter.IncludeAbroad }/> машины за границей</label>
+					<label><input type="checkbox" name="imputed" value="1" checked?={ p.req.Filter.IncludeImputed }/> архив: достроенные характеристики</label>
+				</fieldset>
+			</div>
+			<button type="submit">Показать</button>
+		</form>
+		@results(p.query, p.err)
+	}
+}
+
+templ rangeInput(label, fromName, toName, from, to string) {
+	<fieldset role="group" class="range">
+		<legend>{ label }</legend>
+		<input name={ fromName } value={ from } placeholder="от" inputmode="decimal"/>
+		<input name={ toName } value={ to } placeholder="до" inputmode="decimal"/>
+	</fieldset>
+}
+
+templ checkboxes(legend, name string, options []option, selected []string) {
+	<fieldset>
+		<legend>{ legend }</legend>
+		for _, o := range options {
+			<label><input type="checkbox" name={ name } value={ o.value } checked?={ contains(selected, o.value) }/> { o.label }</label>
+		}
+	</fieldset>
+}
+
+// results — контейнер блоков. Каждый блок грузится своим запросом, параллельно с остальными.
+templ results(query, err string) {
+	<section id="results">
+		if err != "" {
+			<p class="error">{ err }</p>
+		} else if query != "" {
+			<form method="post" action="/calc" class="calc-create">
+				<input type="hidden" name="query" value={ query }/>
+				<fieldset role="group">
+					<input name="name" placeholder="Название расчёта (необязательно)" aria-label="Название расчёта"/>
+					<button type="submit">Создать расчёт</button>
+				</fieldset>
+			</form>
+			<div hx-get={ "/explorer/summary?" + query } hx-trigger="load" hx-swap="outerHTML">
+				<p aria-busy="true">Считаю сводку…</p>
+			</div>
+			<div hx-get={ "/explorer/charts?" + query } hx-trigger="load" hx-swap="outerHTML">
+				<p aria-busy="true">Строю графики…</p>
+			</div>
+			<div hx-get={ "/explorer/table?" + query } hx-trigger="load" hx-swap="outerHTML">
+				<p aria-busy="true">Загружаю объявления…</p>
+			</div>
+		}
+	</section>
+}
+
+templ summaryBlock(s explorer.Summary) {
+	<article id="summary">
+		if s.Count == 0 {
+			<p>Объявлений не нашлось.</p>
+		} else {
+			<header>Объявлений: <strong>{ count(s.Count) }</strong></header>
+			<table class="summary">
+				<thead>
+					<tr><th>10 %</th><th>25 %</th><th>медиана</th><th>75 %</th><th>90 %</th><th>среднее</th></tr>
+				</thead>
+				<tbody>
+					<tr>
+						for _, q := range s.Quantiles {
+							<td>{ rub(q) }</td>
+						}
+						<td>{ rub(s.Mean) }</td>
+					</tr>
+				</tbody>
+			</table>
+			<p><small>Разброс (IQR / медиана): { ratio(s.Quantiles[3]-s.Quantiles[1], s.Quantiles[2]) }. Мин. { rub(float64(s.Min)) }, макс. { rub(float64(s.Max)) }.</small></p>
+		}
+	</article>
+}
+
+templ tableBlock(rows []explorer.Row, limit int, dateLabel, query string) {
+	<article id="table">
+		<p>
+			<a href={ templ.SafeURL("/explorer/export.csv?" + query) } download>Скачать выборку в CSV</a>
+			<small>первые { count(exportLimit) } строк в порядке сортировки</small>
+		</p>
+		if len(rows) == 0 {
+			<p>Объявлений не нашлось.</p>
+		} else {
+			<div class="overflow-auto">
+				<table class="listings striped">
+					@listingHead(dateLabel)
+					<tbody>
+						for _, r := range rows {
+							<tr>
+								@listingCells(r)
+								<td>
+									@listingLinks(r)
+								</td>
+							</tr>
+						}
+					</tbody>
+				</table>
+			</div>
+			if len(rows) == limit {
+				<p><small>Показаны первые { count(int64(limit)) } объявлений в выбранном порядке.</small></p>
+			}
+		}
+	</article>
+}
+
+templ listingHead(dateLabel string) {
+	<thead>
+		<tr>
+			<th>Год</th><th>Цена</th><th>Пробег</th><th>Регион</th><th>Коробка</th>
+			<th>Двигатель</th><th>Кузов</th><th>Продавец</th><th>{ dateLabel }</th><th></th>
+		</tr>
+	</thead>
+}
+
+templ listingCells(r explorer.Row) {
+	<td>{ ptrNum(r.Year) }</td>
+	<td class="num">{ rub(float64(r.PriceRub)) }</td>
+	<td class="num">{ km(r.MileageKm) }</td>
+	<td>{ regionName(r.RegionCode) }</td>
+	<td>{ label(transmissionLabels, r.Transmission) }</td>
+	<td>{ engine(r.EngineVolume, r.PowerHP) }</td>
+	<td>{ label(bodyLabels, r.Body) }</td>
+	<td>{ label(sellerLabels, r.Seller) }</td>
+	<td>{ r.Date.Format("02.01.2006") }</td>
+}
+
+templ listingLinks(r explorer.Row) {
+	if r.ExternalID != nil {
+		<a href={ listingURL(*r.ExternalID) }>история</a> ·
+	}
+	<a href={ dromURL(r.URL) } target="_blank" rel="noreferrer">Drom</a>
+}
+
+templ chartsBlock(c chartSet) {
+	<article id="charts">
+		<div class="grid">
+			<figure>
+				<figcaption>Цена и пробег</figcaption>
+				<div class="chart" data-option={ c.Scatter }></div>
+			</figure>
+			<figure>
+				<figcaption>Цена по возрасту машины</figcaption>
+				<div class="chart" data-option={ c.Age }></div>
+			</figure>
+		</div>
+		<figure>
+			<figcaption>Распределение цены</figcaption>
+			<div class="chart" data-option={ c.Histogram }></div>
+		</figure>
+	</article>
+}
+
+templ blockError(err string) {
+	<p class="error">{ err }</p>
+}

@@ -103,6 +103,32 @@ type ArchiveDromListing struct {
 	RegionCode        *int16
 }
 
+type Calculation struct {
+	ID          int64
+	Name        string
+	Query       string
+	BrandSlug   string
+	ModelSlug   string
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+	Analogs     int64
+	MedianRub   *int64
+	EstimateRub *int64
+}
+
+type CalculationAdjustment struct {
+	ID            int64
+	CalculationID int64
+	Name          string
+	Kind          string
+	Value         float64
+}
+
+type CalculationExclusion struct {
+	CalculationID int64
+	RowKey        string
+}
+
 type CrawlRun struct {
 	ID         pgtype.UUID
 	SourceID   int16
