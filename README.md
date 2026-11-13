@@ -12,6 +12,7 @@
 - Go 1.27
 - PostgreSQL 18
 - [uv](https://docs.astral.sh/uv/) для ноутбуков в `ml/`
+- Docker с Compose — для запуска стека из `deploy/`
 - для разработки: [sqlc](https://sqlc.dev), [goose](https://github.com/pressly/goose) и [templ](https://templ.guide); бинарю они не нужны: миграции, сгенерированный код и статика встроены в него
 
 ## Команды
@@ -75,6 +76,25 @@ set -a; . ./.env; set +a
 ```powershell
 Get-Content .env | Where-Object { $_ -match '^\w+=' } | ForEach-Object { $k, $v = $_ -split '=', 2; Set-Item "env:$k" $v }
 ```
+
+## Запуск в Docker
+
+`deploy/compose.yaml` поднимает PostgreSQL, миграции и worker, а с профилем `monitoring` — ещё Prometheus и Grafana с дашбордом из `deploy/grafana`. Файл один для локального запуска и для VPS: лимиты рассчитаны на сервер с 2 ГБ памяти и двумя ядрами.
+
+```bash
+cd deploy
+cp .env.example .env                          # пароли и токен Telegram
+docker compose up -d                          # база, миграции, worker
+docker compose --profile monitoring up -d     # плюс Prometheus и Grafana
+```
+
+| Адрес | Что |
+|---|---|
+| `localhost:15432` | PostgreSQL, роль `liquidrive` |
+| `localhost:3000` | Grafana, пользователь `admin` |
+| `localhost:9091` | Prometheus |
+
+Порты открыты только на localhost. Когда том базы ещё пуст, скрипт из `deploy/initdb` создаёт роль приложения `liquidrive` без прав суперпользователя и расширение `pg_stat_statements`. Данные лежат в томах Docker и переживают пересоздание контейнеров; `docker compose down -v` удаляет их вместе с томами.
 
 ## Market Explorer
 

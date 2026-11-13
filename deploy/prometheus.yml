@@ -1,0 +1,8 @@
+# Prometheus раз в 15 секунд забирает /metrics у worker'а и хранит ряды 30 дней.
+global:
+  scrape_interval: 15s
+
+scrape_configs:
+  - job_name: worker
+    static_configs:
+      - targets: ["worker:9090"]
